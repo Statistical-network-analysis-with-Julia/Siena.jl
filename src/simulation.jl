@@ -863,12 +863,19 @@ end
 # Exposure (waiting-time / survival) part of the rate-parameter scores for one step:
 # d/dρ_v of -λ_tot * exposure is -(Λ_v/ρ_v); for a non-basic rate parameter with
 # score r_ki it is -Σ_i λ_{v,i} r_ki.
+#
+# For a pairwise decision rule (D.2, M.2, C.2) the ordered pair (i, j) gets the
+# opportunity at rate λ_i λ_j, so the variable's total rate is
+# Λ_v = Σ_i λ_i (S - λ_i) with S = Σ_i λ_i (`ego_weights[v][i] = λ_i (S - λ_i)`):
+# d/dρ Λ_v = 2 Λ_v/ρ, and d/dα Λ_v = 2 Σ_i r_i λ_i (S - λ_i).
 function _accumulate_rate_exposure_scores!(sacc::ScoreAccumulator, state::NetworkState,
                                            data::SienaData, variables::Vector{Symbol},
                                            actor_rates::Dict{Symbol, Vector{Float64}},
                                            var_totals::Vector{Float64},
                                            rate_params::Dict{Symbol, Float64},
-                                           exposure::Float64)
+                                           exposure::Float64,
+                                           ego_weights::Union{Nothing,
+                                               Dict{Symbol, Vector{Float64}}}=nothing)
     exposure <= 0.0 && return sacc
     for (idx, entry) in enumerate(sacc.pm.free)
         eff = entry.effect
@@ -876,17 +883,18 @@ function _accumulate_rate_exposure_scores!(sacc::ScoreAccumulator, state::Networ
         v = target_variable(eff)
         k = findfirst(==(v), variables)
         k === nothing && continue
+        pair = ego_weights !== nothing && haskey(ego_weights, v)
         if eff isa BasicRateEffect
             eff.period == state.period || continue
             ρ = max(get(rate_params, v, 1.0), 1e-6)
-            sacc.scores[idx] -= exposure * var_totals[k] / ρ
+            sacc.scores[idx] -= (pair ? 2.0 : 1.0) * exposure * var_totals[k] / ρ
         else
-            rates = actor_rates[v]
+            rates = pair ? ego_weights[v] : actor_rates[v]
             total = 0.0
             for a in eachindex(rates)
                 total += rates[a] * rate_score(eff, state, data, a)
             end
-            sacc.scores[idx] -= exposure * total
+            sacc.scores[idx] -= (pair ? 2.0 : 1.0) * exposure * total
         end
     end
     return sacc
@@ -894,18 +902,21 @@ end
 
 # Selection part of the rate-parameter scores when actor `actor` moves on
 # `selected_var`: d/dρ_v log λ_{v,i} = 1/ρ_v; for a non-basic parameter it is r_ki.
+# With a pairwise decision rule the selected pair (actor, partner) has rate
+# λ_i λ_j, so both actors contribute.
 function _accumulate_rate_selection_scores!(sacc::ScoreAccumulator, state::NetworkState,
                                             data::SienaData, selected_var::Symbol,
-                                            ρ::Float64, actor::Int)
+                                            ρ::Float64, actor::Int, partner::Int=0)
     for (idx, entry) in enumerate(sacc.pm.free)
         eff = entry.effect
         eff isa RateEffect || continue
         target_variable(eff) == selected_var || continue
         if eff isa BasicRateEffect
             eff.period == state.period || continue
-            sacc.scores[idx] += 1.0 / max(ρ, 1e-6)
+            sacc.scores[idx] += (partner > 0 ? 2.0 : 1.0) / max(ρ, 1e-6)
         else
             sacc.scores[idx] += rate_score(eff, state, data, actor)
+            partner > 0 && (sacc.scores[idx] += rate_score(eff, state, data, partner))
         end
     end
     return sacc
@@ -924,10 +935,14 @@ end
 Execute a network mini-step for the given actor. Returns the chosen alter (0 for
 no change). If `scores` is given, the choice score of the ministep is accumulated.
 
-For an undirected network the chosen tie is toggled in both directions (RSiena's
-default model type 2 for symmetric networks): the choice probabilities are those of
-the standard actor-oriented model computed on the symmetric state, and the change is
-imposed on the alter.
+For an undirected network the chosen tie is toggled in both directions. Under the
+default decision rule D.1 (RSiena's model type 2, the forcing model) ego's choice is
+imposed on the alter. Under M.1 (`decision_rule=:M1`, RSiena's model type 3) a *new*
+tie is created only if the alter confirms it, which it does with probability
+``\\mathrm{logistic}(\\Delta_j)``, its own objective change for the tie; a refused
+proposal leaves the network unchanged (and returns 0). The pairwise rules (D.2, M.2,
+C.2) give the opportunity to a pair of actors: [`simulate_period!`](@ref) draws the
+pair and handles them; this function refuses such a variable.
 `effects` may be a `SienaEffects` table or a prebuilt [`ObjectiveEffectSet`](@ref).
 """
 function execute_network_ministep!(state::NetworkState,
@@ -937,6 +952,11 @@ function execute_network_ministep!(state::NetworkState,
                                   scores::Union{Nothing, ScoreAccumulator}=nothing,
                                   workspace::Union{Nothing, MinistepWorkspace}=nothing)
     oset = effects isa ObjectiveEffectSet ? effects : build_objective_set(effects)
+    dep = data.dependents[variable]::DependentNetwork
+    _is_pairwise(dep) && throw(ArgumentError(
+        "network :$variable has the pairwise decision rule :$(dep.decision_rule): " *
+        "the opportunity for change goes to a pair of actors, which " *
+        "simulate_period! draws (see pair_change_probability)"))
     work = workspace === nothing ? MinistepWorkspace(size(state.networks[variable], 2),
                 scores === nothing ? 0 : length(scores.scores)) : workspace
     compute_network_choice_probs!(work, oset, θ, state, data, actor, variable;
@@ -960,15 +980,170 @@ function execute_network_ministep!(state::NetworkState,
     if chosen_alter > 0
         net = state.networks[variable]
         new_value = 1 - net[actor, chosen_alter]
+        if dep.decision_rule === :M1 && new_value == 1
+            # M.1 (RSiena model type 3, unilateral initiative and reciprocal
+            # confirmation): the alter accepts the proposed tie with probability
+            # logistic(its own objective change).
+            if scores === nothing
+                p = _logistic(compute_objective(oset, θ, state, data, chosen_alter,
+                                                actor, variable))
+                accepted = rand(rng) < p
+            else
+                g = view(C, :, 1)           # the choice score is already accumulated
+                fill!(g, 0.0)
+                p = _logistic(_objective_and_contrib!(
+                    g, oset, θ, state, data, chosen_alter, actor, variable,
+                    n_free_rate_parameters(scores.pm)))
+                accepted = rand(rng) < p
+                w = accepted ? 1.0 - p : -p
+                for i in eachindex(scores.scores)
+                    scores.scores[i] += w * g[i]
+                end
+            end
+            accepted || return 0
+        end
         net[actor, chosen_alter] = new_value
-        # Undirected network (RSiena model type 2, unilateral initiative /
-        # reciprocal confirmation): ego's choice creates or dissolves the tie in
-        # both directions.
-        _is_undirected(data.dependents[variable]::DependentNetwork) &&
-            (net[chosen_alter, actor] = new_value)
+        # Undirected network: the tie is created or dissolved in both directions.
+        _is_undirected(dep) && (net[chosen_alter, actor] = new_value)
     end
 
     return chosen_alter
+end
+
+@inline _logistic(x::Float64) = x >= 0 ? 1.0 / (1.0 + exp(-x)) : (e = exp(x); e / (1.0 + e))
+
+# Whether the tie variable (i, j) may be changed in the current period: not the
+# diagonal, not structurally determined, both actors present, and in the allowed
+# direction of an up-only or down-only period.
+function _pair_permitted(dep::DependentNetwork, state::NetworkState, net, i::Int, j::Int)
+    i == j && return false
+    smask = _structural_mask(dep, state.period)
+    smask !== nothing && smask[i, j] && return false
+    act = state.active
+    act !== nothing && !(act[i] && act[j]) && return false
+    _up_only(dep, state.period) && net[i, j] == 1 && return false
+    _down_only(dep, state.period) && net[i, j] == 0 && return false
+    return true
+end
+
+"""
+    pair_change_probability(effects, θ, state, data, i, j, variable)
+
+Probability that the tie `i–j` of an undirected network with a pairwise decision rule
+changes when the ordered pair `(i, j)` gets the opportunity (Snijders & Pickup 2017;
+RSiena model types 4–6). With ``\\Delta_i``, ``\\Delta_j`` the two actors' objective
+changes for toggling the tie and ``p = \\mathrm{logistic}(\\Delta)``:
+
+- D.2 (`:D2`, pairwise forcing): ``p_i`` — actor `i` decides alone;
+- M.2 (`:M2`, pairwise mutual): ``p_i p_j`` to create the tie (both must agree),
+  ``1 - (1 - p_i)(1 - p_j)`` to dissolve it (either may);
+- C.2 (`:C2`, pairwise joint): ``\\mathrm{logistic}(\\Delta_i + \\Delta_j)``.
+
+`θ` is the objective part of the parameter vector ([`objective_theta`](@ref)). A
+tie that may not change (structurally determined, an absent actor, the wrong
+direction in an up-only or down-only period) has probability 0.
+
+# Example
+```julia
+using Siena
+u1 = [0 1 0; 1 0 0; 0 0 0]; u2 = [0 1 1; 1 0 0; 1 0 0]
+data = siena_data()
+add_dependent!(data, DependentNetwork(:friends, [u1, u2]; directed=false, decision_rule=:M2))
+effects = get_effects(data)                         # rate + degree (density)
+state = initialize!(NetworkState(), data, 1)
+pair_change_probability(effects, [-1.0], state, data, 1, 3, :friends)   # logistic(-1)^2
+```
+"""
+function pair_change_probability(oset::ObjectiveEffectSet, θ::Vector{Float64},
+                                 state::NetworkState, data::SienaData,
+                                 i::Int, j::Int, variable::Symbol)
+    dep = data.dependents[variable]::DependentNetwork
+    _is_pairwise(dep) || throw(ArgumentError(
+        "pair_change_probability needs an undirected network with a pairwise " *
+        "decision rule (:D2, :M2 or :C2); :$variable has :$(dep.decision_rule)"))
+    net = state.networks[variable]
+    _pair_permitted(dep, state, net, i, j) || return 0.0
+    a_i = compute_objective(oset, θ, state, data, i, j, variable)
+    a_j = compute_objective(oset, θ, state, data, j, i, variable)
+    return _pair_probability(dep.decision_rule, net[i, j] == 0, a_i, a_j)
+end
+
+pair_change_probability(effects::SienaEffects, θ::Vector{Float64}, state::NetworkState,
+                        data::SienaData, i::Int, j::Int, variable::Symbol) =
+    pair_change_probability(build_objective_set(effects), θ, state, data, i, j, variable)
+
+function _pair_probability(rule::Symbol, creating::Bool, a_i::Float64, a_j::Float64)
+    rule === :D2 && return _logistic(a_i)
+    rule === :C2 && return _logistic(a_i + a_j)
+    p_i = _logistic(a_i); p_j = _logistic(a_j)
+    return creating ? p_i * p_j : p_i + p_j - p_i * p_j
+end
+
+# One opportunity for the ordered pair (ego, alter) of a pairwise undirected network.
+# Returns `alter` when the tie changed and 0 otherwise. With `scores`, the score of
+# the accept/reject outcome is accumulated (the derivative of its log-probability
+# with respect to the free objective parameters).
+function _execute_pair_ministep!(state::NetworkState, oset::ObjectiveEffectSet,
+                                 θ::Vector{Float64}, data::SienaData, ego::Int,
+                                 alter::Int, variable::Symbol, rng::AbstractRNG;
+                                 scores::Union{Nothing, ScoreAccumulator}=nothing,
+                                 workspace::Union{Nothing, MinistepWorkspace}=nothing)
+    dep = data.dependents[variable]::DependentNetwork
+    net = state.networks[variable]
+    _pair_permitted(dep, state, net, ego, alter) || return 0
+    rule = dep.decision_rule
+    creating = net[ego, alter] == 0
+    if scores === nothing
+        a_i = compute_objective(oset, θ, state, data, ego, alter, variable)
+        a_j = rule === :D2 ? 0.0 :
+              compute_objective(oset, θ, state, data, alter, ego, variable)
+        accepted = rand(rng) < _pair_probability(rule, creating, a_i, a_j)
+    else
+        C = (workspace === nothing ?
+             MinistepWorkspace(size(net, 2), length(scores.scores)) : workspace).contributions
+        g_i = view(C, :, 1); g_j = view(C, :, 2)
+        fill!(g_i, 0.0); fill!(g_j, 0.0)
+        n_rate = n_free_rate_parameters(scores.pm)
+        a_i = _objective_and_contrib!(g_i, oset, θ, state, data, ego, alter, variable,
+                                      n_rate)
+        a_j = rule === :D2 ? 0.0 :
+              _objective_and_contrib!(g_j, oset, θ, state, data, alter, ego, variable,
+                                      n_rate)
+        p = _pair_probability(rule, creating, a_i, a_j)
+        accepted = rand(rng) < p
+        # d log P(outcome) / dθ = w_i g_i + w_j g_j
+        w_i = 0.0; w_j = 0.0
+        if rule === :D2
+            w_i = accepted ? 1.0 - p : -p
+        elseif rule === :C2
+            w_i = w_j = accepted ? 1.0 - p : -p
+        else
+            p_i = _logistic(a_i); p_j = _logistic(a_j)
+            if creating                      # P = p_i p_j
+                if accepted
+                    w_i = 1.0 - p_i; w_j = 1.0 - p_j
+                else
+                    f = -p / max(1.0 - p, 1e-300)
+                    w_i = f * (1.0 - p_i); w_j = f * (1.0 - p_j)
+                end
+            else                             # P = 1 - (1 - p_i)(1 - p_j)
+                if accepted
+                    f = (1.0 - p_i) * (1.0 - p_j) / max(p, 1e-300)
+                    w_i = f * p_i; w_j = f * p_j
+                else
+                    w_i = -p_i; w_j = -p_j
+                end
+            end
+        end
+        for k in eachindex(scores.scores)
+            scores.scores[k] += w_i * g_i[k] + w_j * g_j[k]
+        end
+    end
+    accepted || return 0
+    new_value = 1 - net[ego, alter]
+    net[ego, alter] = new_value
+    net[alter, ego] = new_value
+    return alter
 end
 
 """
@@ -1187,6 +1362,13 @@ function simulate_period!(state::NetworkState,
     state_dependent = [!isempty(get(nonbasic_rates, v, empty_entries)[1])
                        for v in vars]
     dirty = trues(length(vars))
+    # Pairwise decision rules (undirected D.2, M.2, C.2): the ordered pair (i, j)
+    # gets the opportunity at rate λ_i λ_j. Ego is drawn with weight
+    # λ_i (S - λ_i), S = Σ λ, and the partner with weight λ_j among the others.
+    pairwise = [_is_pairwise(data.dependents[v]) for v in vars]
+    ego_weights = any(pairwise) ?
+        Dict(v => Float64[] for (k, v) in enumerate(vars) if pairwise[k]) : nothing
+    var_sums = zeros(length(vars))
 
     # Conditional simulation (RSiena): track the distance of each conditioned
     # variable from its period-start state incrementally, and stop once every
@@ -1224,6 +1406,16 @@ function simulate_period!(state::NetworkState,
                 rates = _variable_actor_rates!(actor_rates[v], state, data, v, λ,
                                                nb_entries, nb_θ)
                 var_totals[k] = sum(rates)
+                if pairwise[k]
+                    S = var_sums[k] = var_totals[k]
+                    w = resize!(ego_weights[v], length(rates))
+                    tot = 0.0
+                    for a in eachindex(rates)
+                        w[a] = rates[a] * (S - rates[a])
+                        tot += w[a]
+                    end
+                    var_totals[k] = tot
+                end
                 dirty[k] = false
             end
             total_rate += var_totals[k]
@@ -1242,26 +1434,46 @@ function simulate_period!(state::NetworkState,
             exposure = ended ? max(1.0 - t_before, 0.0) : dt
             _accumulate_rate_exposure_scores!(scores, state, data, vars,
                                               actor_rates, var_totals, rate_params,
-                                              exposure)
+                                              exposure, ego_weights)
         end
         ended && break
 
         # Which variable changes, and which actor moves
         k = _sample_categorical(rng, var_totals, total_rate)
         selected_var = vars[k]
-        actor = _sample_categorical(rng, actor_rates[selected_var], var_totals[k])
+        partner = 0
+        if pairwise[k]
+            rates = actor_rates[selected_var]
+            actor = _sample_categorical(rng, ego_weights[selected_var], var_totals[k])
+            u = rand(rng) * (var_sums[k] - rates[actor])
+            acc = 0.0
+            for a in eachindex(rates)
+                a == actor && continue
+                partner = a
+                acc += rates[a]
+                u <= acc && break
+            end
+        else
+            actor = _sample_categorical(rng, actor_rates[selected_var], var_totals[k])
+        end
 
         scores === nothing ||
             _accumulate_rate_selection_scores!(scores, state, data, selected_var,
                                                get(rate_params, selected_var, 1.0),
-                                               actor)
+                                               actor, partner)
 
         dep = data.dependents[selected_var]
         state_changed = false
         if dep isa DependentNetwork
-            change = execute_network_ministep!(state, oset, θ_obj, data, actor,
-                                               selected_var, rng; scores=scores,
-                                               workspace=workspaces[selected_var])
+            change = if pairwise[k]
+                _execute_pair_ministep!(state, oset, θ_obj, data, actor, partner,
+                                        selected_var, rng; scores=scores,
+                                        workspace=workspaces[selected_var])
+            else
+                execute_network_ministep!(state, oset, θ_obj, data, actor,
+                                          selected_var, rng; scores=scores,
+                                          workspace=workspaces[selected_var])
+            end
             if change > 0
                 n_network_changes[selected_var] += 1
                 state_changed = true

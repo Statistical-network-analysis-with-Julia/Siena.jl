@@ -189,6 +189,9 @@ Vertex/edge/network attributes are dropped (add them as Siena covariates);
   networks, `nothing` otherwise)
 - `missing::Symbol=:error`: missing-dyad policy (`:error` or `:face`)
 - `report::Bool=false`: also return a `NetworkCore.ConversionReport`
+- `decision_rule=nothing`: for undirected one-mode networks, who decides about a
+  tie (`:D1`, the default, `:M1`, `:D2`, `:M2`, `:C2`; see the matrix
+  constructor). Refused for directed and two-mode networks.
 
 # Example
 ```julia
@@ -207,7 +210,8 @@ function Siena.DependentNetwork(
     nodeset2::Union{Symbol, Nothing}=nothing,
     missing::Symbol=:error,
     report::Bool=false,
-    allow_only::Bool=true
+    allow_only::Bool=true,
+    decision_rule::Union{Symbol, Integer, Nothing}=nothing
 )
     dir, two = _validate_panel(networks)
     rep = _siena_guard(networks, missing, "DependentNetwork(::Vector{<:AbstractNetwork})")
@@ -225,7 +229,9 @@ function Siena.DependentNetwork(
         allow_self_loops=two ? false : _allow_loops(networks[1]),
         nodeset1=nodeset1,
         nodeset2=isnothing(nodeset2) ? (two ? :mode2 : nothing) : nodeset2,
-        allow_only=allow_only
+        allow_only=allow_only,
+        decision_rule=isnothing(decision_rule) ? ((two || dir) ? :standard : :D1) :
+                      decision_rule
     )
     return report ? (dep, rep) : dep
 end

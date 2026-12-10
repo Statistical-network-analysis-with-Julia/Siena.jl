@@ -148,6 +148,12 @@ compute_objective
 compute_network_choice_probs
 ```
 
+### pair_change_probability
+
+```@docs
+pair_change_probability
+```
+
 ### compute_behavior_choice_probs
 
 ```@docs

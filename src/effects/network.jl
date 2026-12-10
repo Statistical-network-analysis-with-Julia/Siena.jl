@@ -2462,9 +2462,14 @@ end
 """
     EndowmentEffect <: NetworkEffect
 
-Wrapper for an endowment effect: the wrapped effect's change statistic enters the
-objective function only for tie dissolution (handled in `compute_objective`).
-Not yet supported in Method-of-Moments estimation.
+Maintenance (endowment) version of a network effect — RSiena's `type = "endow"`:
+the wrapped effect's change statistic enters the objective function only when a
+tie is **dissolved**, so a positive parameter makes ties with a high value of the
+effect harder to give up. Include one with `include_effects!(...; type=:endow)`.
+
+Its moment statistic is minus the sum of the wrapped effect's tie statistics, in
+the network at the start of the period, over the ties lost during the period
+([`compute_statistic`](@ref) with a start and an end state).
 
 # Example
 ```julia
@@ -2487,17 +2492,16 @@ function compute_contribution(e::EndowmentEffect, state::NetworkState,
     return compute_contribution(e.base_effect, state, data, actor, alter)
 end
 
-function compute_statistic(e::EndowmentEffect, state::NetworkState, data::SienaData)
-    throw(ArgumentError("endowment effects are not yet supported in Method-of-Moments " *
-                        "estimation (effect $(effect_name(e)))"))
-end
-
 """
     CreationEffect <: NetworkEffect
 
-Wrapper for a creation effect: the wrapped effect's change statistic enters the
-objective function only for tie creation (handled in `compute_objective`).
-Not yet supported in Method-of-Moments estimation.
+Creation version of a network effect — RSiena's `type = "creation"`: the wrapped
+effect's change statistic enters the objective function only when a tie is
+**created**. Include one with `include_effects!(...; type=:creation)`.
+
+Its moment statistic is the sum of the wrapped effect's tie statistics, in the
+network at the end of the period, over the ties gained during the period
+([`compute_statistic`](@ref) with a start and an end state).
 
 # Example
 ```julia
@@ -2520,10 +2524,13 @@ function compute_contribution(e::CreationEffect, state::NetworkState,
     return compute_contribution(e.base_effect, state, data, actor, alter)
 end
 
-function compute_statistic(e::CreationEffect, state::NetworkState, data::SienaData)
-    throw(ArgumentError("creation effects are not yet supported in Method-of-Moments " *
-                        "estimation (effect $(effect_name(e)))"))
-end
+# The statistic of a creation or maintenance effect compares two states; see
+# effects/changetype.jl.
+compute_statistic(e::Union{EndowmentEffect, CreationEffect}, state::NetworkState,
+                  data::SienaData) =
+    throw(ArgumentError("the statistic of the $(effect_type(e)) effect " *
+        "$(effect_name(e)) depends on the ties gained or lost in a period: call " *
+        "compute_statistic(effect, start_state, end_state, data)"))
 
 #==============================================================================#
 # Multiplex Effects

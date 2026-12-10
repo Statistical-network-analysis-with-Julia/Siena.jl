@@ -101,8 +101,35 @@ package adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   instead of a `MethodError`.
 - `coefnames(fit)` (StatsAPI) returns the coefficient labels.
 
+- **Creation and maintenance (endowment) effects are estimated** (#2):
+  `include_effects!(...; type=:creation)` and `type=:endow` (RSiena's `type`
+  argument) add the creation or maintenance version of a network effect, with
+  RSiena's moment statistics — the effect's tie statistics summed over the ties
+  gained in a period (in the end network), and minus that sum over the ties lost
+  (in the start network). They are estimated, score-tested and time-tested like
+  any effect, under conditional and unconditional estimation and every decision
+  rule. Offered for the effects RSiena offers them for on directed, undirected and
+  two-mode networks, except `outTrunc`, `outIso` and `gwdspFF`, whose RSiena
+  statistic ignores the gained/lost ties. Pinned by `s50_creation_endow.toml`:
+  172 `RSiena:::getTargets` values, eight simulated models and twenty RSiena fits
+  of a model with reciprocity as evaluation and maintenance effect.
+  `compute_statistic(effect, start_state, end_state, data)` is the new method.
+- **Decision rules for undirected networks** (#1): `DependentNetwork(...;
+  directed=false, decision_rule=...)` selects one of the five models of Snijders &
+  Pickup (2017) / Snijders & Steglich (2026, ch. 18) — `:D1` forcing (default,
+  RSiena `modelType` 2), `:M1` initiative (3), `:D2` pairwise forcing (4), `:M2`
+  pairwise mutual (5), `:C2` pairwise joint (6) — for simulation, conditional and
+  unconditional estimation (score-function derivative included), GOF and the time
+  test. `pair_change_probability` gives the pairwise models' change probability.
+  In the pairwise models the pair `(i, j)` has rate `λ_i λ_j`, so a basic rate `ρ`
+  means `ρ²` per ordered pair; the degree parameter and the rates get data-based
+  starting values. Pinned by `s50_undirected_models.toml`: RSiena simulations
+  under model types 3–6 and twenty RSiena fits each for types 3, 4 and 6. RSiena
+  1.6.6's model type 5 takes `1/(1+exp(x))` for the partner's probability when
+  its logit is positive; Siena.jl follows the definition, and M.2 is pinned on an
+  up-only panel where the two coincide.
 - **Undirected networks** (`DependentNetwork(...; directed=false)`) with RSiena's
-  model type 2 (unilateral initiative, reciprocal confirmation): symmetric toggles,
+  model type 2 (the forcing model): symmetric toggles,
   RSiena's symmetric-network effects and target conventions.
 - **Network selection on a co-evolving behaviour**: `egoX`, `altX`, `simX`, …
   accept a dependent behaviour (`egoalcohol`, …), as in RSiena.
@@ -211,10 +238,9 @@ package adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   no multi-group data or `siena08` meta-analysis (groups with the same waves can
   be combined into one network with structural zeros between them).
 - No period-dummy effects (`sienaTimeFix`); `siena_time_test` only tests.
-- Endowment and creation effects are not estimable.
-- Only RSiena's default network model types (standard for directed, forcing for
-  undirected networks); no initiative/pairwise/double-step models, no absorbing or
-  continuous behaviour.
+- No creation or maintenance (endowment) effects for behaviours.
+- No double-step or contemporaneous network model types (RSiena `modelType` 7–11),
+  no absorbing or continuous behaviour.
 - `NA` tie values are refused; missing covariates are refused or mean-imputed
   (imputed actors still enter the targets).
 - Composition change is whole-wave: an actor counts in a period only when present

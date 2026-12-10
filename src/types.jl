@@ -75,6 +75,9 @@ A dependent network variable observed at multiple time points.
 - `uponly::Vector{Bool}`, `downonly::Vector{Bool}`: Per period, whether the observed
   network only gains ties (only loses ties) between its two waves; all `false`
   when `allow_only=false`
+- `decision_rule::Symbol`: for an undirected network, who decides on a tie change
+  (`:D1`, `:D2`, `:M1`, `:M2` or `:C2`, see below); `:standard` for directed and
+  two-mode networks
 
 # Structural zeros and ones (RSiena 10/11 coding)
 Adjacency matrices may contain RSiena-style structural codes alongside 0/1:
@@ -114,12 +117,26 @@ period without the restriction (RSiena's `allowOnly = FALSE`).
 `directed=false` declares a non-directed one-mode network (RSiena: a symmetric
 `sienaDependent`). Every wave must be a symmetric matrix (and so must its
 structural codes); a non-symmetric wave throws an `ArgumentError`, and a two-mode
-network cannot be undirected. Such a network evolves under RSiena's default model
-for non-directed networks, model type 2 (*unilateral initiative and reciprocal
-confirmation*, the "forcing" model): the actor with the opportunity chooses an alter
-using its objective function, and the tie `i–j` is created or dissolved in both
-directions at once. Only the effects RSiena defines for symmetric networks are
-available (see [`get_effects`](@ref)); their target statistics follow RSiena's
+network cannot be undirected. A tie `i–j` is always created or dissolved in both
+directions at once; **who** decides is the `decision_rule` keyword, one of the five
+models of Snijders & Pickup (2017) and Snijders & Steglich (2026, ch. 18), which
+RSiena selects with `modelType`:
+
+| `decision_rule` | RSiena `modelType` | Opportunity | How the tie changes |
+|:--|:--|:--|:--|
+| `:D1` (default; `:forcing`) | 2 | one actor | the actor chooses a partner with its objective function (or no change) and imposes the creation or dissolution of the tie |
+| `:M1` (`:initiative`) | 3 | one actor | as D.1, but a *new* tie must be confirmed by the partner, who accepts with probability ``\\mathrm{logistic}`` of its own objective change; dissolution is unilateral |
+| `:D2` (`:pairwise_forcing`) | 4 | an ordered pair | the first actor of the pair decides about that one tie, changing it with probability ``\\mathrm{logistic}(\\Delta_i)`` |
+| `:M2` (`:pairwise_mutual`) | 5 | an ordered pair | a new tie needs both to agree (``p_i p_j``); either can dissolve an existing one (``1 - (1-p_i)(1-p_j)``) |
+| `:C2` (`:pairwise_joint`) | 6 | an ordered pair | the tie changes with probability ``\\mathrm{logistic}(\\Delta_i + \\Delta_j)``: a gain for one actor can offset the other's loss |
+
+``\\Delta_i`` is the change of actor ``i``'s objective function if the tie were
+toggled and ``p_i = \\mathrm{logistic}(\\Delta_i)``. The RSiena integers `2`–`6` are
+accepted too. In the pairwise models (D.2, M.2, C.2) the pair ``(i, j)`` gets the
+opportunity at rate ``\\lambda_i \\lambda_j``, so a basic rate parameter ``\\rho`` means
+``\\rho^2`` opportunities per ordered pair and unit of time and is on a different
+scale from a one-actor rate. Only the effects RSiena defines for symmetric networks
+are available (see [`get_effects`](@ref)); their target statistics follow RSiena's
 conventions for symmetric data (e.g. the degree/density statistic counts each edge
 once).
 
@@ -134,6 +151,7 @@ n_actors(dep), n_waves(dep)            # (3, 2)
 u1 = [0 1 0; 1 0 0; 0 0 0]            # undirected: symmetric waves
 u2 = [0 1 1; 1 0 0; 1 0 0]
 DependentNetwork(:friends, [u1, u2]; directed=false).directed   # false
+DependentNetwork(:friends, [u1, u2]; directed=false, decision_rule=:M1).decision_rule
 ```
 
 # Interoperability
@@ -155,6 +173,7 @@ mutable struct DependentNetwork <: AbstractDependent
     allow_only::Bool
     uponly::Vector{Bool}
     downonly::Vector{Bool}
+    decision_rule::Symbol
 
     function DependentNetwork(
         name::Symbol,
@@ -166,7 +185,8 @@ mutable struct DependentNetwork <: AbstractDependent
         nodeset2::Union{Symbol, Nothing}=nothing,
         structural_zero::Int=10,
         structural_one::Int=11,
-        allow_only::Bool=true
+        allow_only::Bool=true,
+        decision_rule::Union{Symbol, Integer}=directed ? :standard : :D1
     )
         # Validate
         if isempty(networks)
@@ -237,10 +257,43 @@ mutable struct DependentNetwork <: AbstractDependent
                                                       type == :onemode) :
                    (fill(false, length(int_networks) - 1),
                     fill(false, length(int_networks) - 1))
+        rule = _decision_rule(name, decision_rule, type == :onemode && !directed)
         new(name, int_networks, type, directed, allow_self_loops, nodeset1,
-            nodeset2, structural, allow_only, up, down)
+            nodeset2, structural, allow_only, up, down, rule)
     end
 end
+
+# Canonical decision rule of a network variable. Undirected networks take one of
+# Snijders & Pickup's five models, by code (:D1 …), by RSiena's name or by RSiena's
+# `modelType` integer; every other network has the standard actor-oriented rule.
+const _DECISION_RULES = Dict{Union{Symbol, Int}, Symbol}(
+    :D1 => :D1, :forcing => :D1, 2 => :D1,
+    :M1 => :M1, :initiative => :M1, 3 => :M1,
+    :D2 => :D2, :pairwise_forcing => :D2, 4 => :D2,
+    :M2 => :M2, :pairwise_mutual => :M2, 5 => :M2,
+    :C2 => :C2, :pairwise_joint => :C2, 6 => :C2)
+
+function _decision_rule(name::Symbol, rule::Union{Symbol, Integer}, undirected::Bool)
+    key = rule isa Integer ? Int(rule) : rule
+    if !undirected
+        key in (:standard, 1) || throw(ArgumentError(
+            "dependent network :$name: decision_rule=$(repr(rule)) is defined for " *
+            "undirected one-mode networks only (directed=false); a directed or " *
+            "two-mode network always uses the standard actor-oriented rule"))
+        return :standard
+    end
+    haskey(_DECISION_RULES, key) || throw(ArgumentError(
+        "dependent network :$name: unknown decision_rule $(repr(rule)). Use :D1 " *
+        "(:forcing, RSiena modelType 2), :M1 (:initiative, 3), :D2 " *
+        "(:pairwise_forcing, 4), :M2 (:pairwise_mutual, 5) or :C2 " *
+        "(:pairwise_joint, 6)"))
+    return _DECISION_RULES[key]
+end
+
+# Whether the opportunity for change goes to an ordered pair of actors (D.2, M.2,
+# C.2) rather than to one actor.
+_is_pairwise(dep::DependentNetwork) = dep.decision_rule in (:D2, :M2, :C2)
+_is_pairwise(dep) = false
 
 """
     has_structural(dep::DependentNetwork) -> Bool

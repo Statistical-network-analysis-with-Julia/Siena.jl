@@ -221,6 +221,13 @@ function Base.showerror(io::IO, err::SienaConvergenceError)
           "get the unconverged fit back with a warning.")
 end
 
+_decision_rule_label(rule::Symbol) =
+    rule === :M1 ? "M.1 initiative (RSiena modelType 3)" :
+    rule === :D2 ? "D.2 pairwise forcing (RSiena modelType 4)" :
+    rule === :M2 ? "M.2 pairwise mutual (RSiena modelType 5)" :
+    rule === :C2 ? "C.2 pairwise joint (RSiena modelType 6)" :
+    rule === :D1 ? "D.1 forcing (RSiena modelType 2)" : "standard"
+
 function Base.show(io::IO, result::SienaResult)
     println(io, "SAOM Estimation Results")
     println(io, "=======================")
@@ -235,6 +242,11 @@ function Base.show(io::IO, result::SienaResult)
                     "iterations)")
     println(io, "Estimation: ", result.conditional ?
             "conditional on the observed change of :$(result.condvar)" : "unconditional")
+    for (name, dep) in result.data.dependents
+        dep isa DependentNetwork && dep.decision_rule ∉ (:standard, :D1) || continue
+        println(io, "Decision rule of :$name: ", _decision_rule_label(dep.decision_rule),
+                _is_pairwise(dep) ? " — a rate ρ means ρ² per ordered pair" : "")
+    end
     println(io, "Iterations: $(result.n_iterations)")
     println(io, "Simulations: $(result.n_simulations_run) " *
                 "on $(result.n_threads_used) thread(s)")
@@ -487,6 +499,7 @@ function _moment_statistics_by_period(data::SienaData, pm::ParameterMap,
     stats = zeros(length(pm.free), n_periods)
     for p in 1:n_periods
         mixed = Dict{Symbol, NetworkState}()
+        start = nothing            # period-start state, structural dyads zeroed
         for (k, entry) in enumerate(pm.free)
             eff = entry.effect
             if eff isa RateEffect
@@ -505,7 +518,13 @@ function _moment_statistics_by_period(data::SienaData, pm::ParameterMap,
                     end
                     _zero_structural!(s, data)
                 end
-                stats[k, p] += compute_statistic(eff, st, data)
+                if eff isa Union{EndowmentEffect, CreationEffect}
+                    start === nothing &&
+                        (start = _zero_structural!(snapshot(start_states[p]), data))
+                    stats[k, p] += compute_statistic(eff, start, st, data)
+                else
+                    stats[k, p] += compute_statistic(eff, st, data)
+                end
             end
         end
     end
@@ -888,7 +907,10 @@ end
 Data-based starting value of a basic rate parameter: the observed amount of change
 of `variable` in `period` per actor, inflated by 1.5 for cancelling ministeps (at
 least 0.5). [`get_effects`](@ref) uses it as the initial value of the basic rates,
-and conditional estimation as the simulation rate of the conditioning variable.
+and conditional estimation as the simulation rate of the conditioning variable. For
+an undirected network with a pairwise decision rule (`:D2`, `:M2`, `:C2`), where
+the total rate is ``n(n-1)\\rho^2``, the value is the rate that produces the observed
+amount of change near equilibrium at the observed density.
 
 # Example
 ```julia
@@ -904,7 +926,37 @@ function default_basic_rate(data::SienaData, variable::Symbol, period::Int)
     period >= data.n_waves && return 1.0
     dist = _observed_distance(data, variable, period)
     n = n_actors(dep)
+    if _is_pairwise(dep)
+        # Pairwise decision rule: n(n-1)ρ² opportunities per unit of time, each
+        # about one given tie and each accepted change counting twice in the
+        # distance. Near equilibrium at density d a fraction 2d(1-d) of them is
+        # accepted, so the distance is about 4 n(n-1) ρ² d(1-d).
+        d = _mean_density(dep, period)
+        return sqrt(max(1.5 * dist, 1.0) / (4 * n * max(n - 1, 1) * d * (1 - d)))
+    end
     return max(0.5, 1.5 * dist / n)
+end
+
+# Mean density of the two waves of a period, kept away from 0 and 1.
+function _mean_density(dep::DependentNetwork, period::Int)
+    n, m = size(dep.networks[period])
+    cells = dep.type == :onemode ? n * (n - 1) : n * m
+    d = (sum(dep.networks[period]) + sum(dep.networks[period + 1])) / (2 * cells)
+    return clamp(d, 1 / cells, 1 - 1 / cells)
+end
+
+# Starting value of the degree (density) parameter of an undirected network with a
+# pairwise decision rule: the value at which the observed density is the
+# equilibrium density of a model with that effect alone (creation and dissolution
+# flows balance at density logistic(θ) under D.2, logistic(θ)² under M.2 and
+# logistic(2θ) under C.2). From θ = 0 such a model flips every tie with probability
+# 1/2 and the rate is not identified by the amount of change.
+function _pairwise_density_start(dep::DependentNetwork)
+    n_p = length(dep.networks) - 1
+    d = sum(_mean_density(dep, p) for p in 1:n_p) / n_p
+    logit(x) = log(x / (1 - x))
+    return dep.decision_rule === :M2 ? logit(sqrt(d)) :
+           dep.decision_rule === :C2 ? logit(d) / 2 : logit(d)
 end
 
 function _initial_parameters(data::SienaData, pm::ParameterMap)
@@ -914,6 +966,9 @@ function _initial_parameters(data::SienaData, pm::ParameterMap)
         if eff isa BasicRateEffect
             θ[i] = entry.initial_value > 0 ? entry.initial_value :
                    default_basic_rate(data, eff.variable, eff.period)
+        elseif eff isa OutdegreeEffect && entry.initial_value == 0 &&
+               _is_pairwise(data.dependents[eff.variable])
+            θ[i] = _pairwise_density_start(data.dependents[eff.variable])
         else
             θ[i] = entry.initial_value
         end
@@ -946,7 +1001,9 @@ numerical copy of `siena07()`:
   or Dolby option, finite-difference preconditioner in phases 1-2) and is followed
   by capped Newton refinement, so Monte-Carlo paths differ;
 - the effects whose formula only approximates RSiena's carry a `Simple` suffix
-  (e.g. [`BalanceSimpleEffect`](@ref)); interactions are not implemented;
+  (e.g. [`BalanceSimpleEffect`](@ref)); creation and maintenance (endowment)
+  effects are estimated for networks (`include_effects!(...; type=:creation)`),
+  not for behaviours;
 - dyads whose structural status changes between waves do not get RSiena's
   correction (see [`DependentNetwork`](@ref)), missing (`NA`) tie values are
   refused, and composition change is wave-integer only (see
@@ -1108,10 +1165,6 @@ function fit_siena(data::SienaData, effects::SienaEffects;
     end
     for entry in effects.effects
         entry.include || continue
-        if !entry.fix && effect_type(entry.effect) in (:endow, :creation)
-            throw(ArgumentError("endowment/creation effects are not yet supported in " *
-                                "estimation: $(entry.shortname) (fix them or exclude them)"))
-        end
         entry.test && !entry.fix && throw(ArgumentError(
             "effect $(entry.shortname) has test=true but is not fixed; a score-type " *
             "test needs fix=true (see include_effects!)"))
@@ -1423,16 +1476,26 @@ function fit_siena(data::SienaData, effects::SienaEffects;
         mean_times = vec(mean(phase3_times, dims=1))
         sd_times = vec(std(phase3_times, dims=1))
         cond_se = zeros(data.n_waves - 1)
+        # A pairwise decision rule (D.2, M.2, C.2) has total rate ∝ ρ², so there
+        # the time scale enters as its square root: ρ_sim * sqrt(E[T]), with the
+        # delta-method standard error ρ_sim * sd(T) / (2 sqrt(E[T])).
+        cond_pair = _is_pairwise(data.dependents[condvar])
         for entry in cond_entries
             p = entry.effect.period
-            cond_se[p] = entry.initial_value * sd_times[p]
-            entry.initial_value *= mean_times[p]
+            if cond_pair
+                cond_se[p] = entry.initial_value * sd_times[p] / (2 * sqrt(mean_times[p]))
+                entry.initial_value *= sqrt(mean_times[p])
+            else
+                cond_se[p] = entry.initial_value * sd_times[p]
+                entry.initial_value *= mean_times[p]
+            end
         end
         rate_se[condvar] = cond_se
         for (i, entry) in enumerate(pm.free)
             eff = entry.effect
             eff isa BasicRateEffect || continue
             f = mean_times[eff.period]
+            _is_pairwise(data.dependents[eff.variable]) && (f = sqrt(f))
             θ_est[i] *= f
             param_cov[i, :] .*= f
             param_cov[:, i] .*= f

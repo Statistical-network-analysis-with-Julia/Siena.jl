@@ -97,13 +97,14 @@ alg.conditional === nothing        # RSiena's cond = NA
     (`:standard` / `:networkonly` / `:behavioronly`), which is *not* what RSiena's
     `modelType` means. RSiena's `modelType` selects the *kind of network model*
     driving a ministep — 1 standard actor-oriented, 2 forcing, 3 initiative,
-    4 pairwise-forcing, ... . Siena.jl applies RSiena's *default* for each kind of
-    network and nothing else: the standard actor-oriented ministep (type 1) for
-    directed networks and the forcing model (type 2: unilateral initiative,
-    reciprocal confirmation) for undirected ones (`DependentNetwork(...;
-    directed=false)`). The other model types (initiative, pairwise, double-step,
-    ...) are **not implemented**. The name is kept because it reads naturally in
-    Julia, but a Siena.jl `model_type` value never corresponds to an RSiena
+    4 pairwise forcing, 5 pairwise mutual, 6 pairwise joint, ... . In Siena.jl that
+    choice belongs to the network: directed and two-mode networks use the standard
+    actor-oriented ministep (type 1), and an undirected network takes
+    `DependentNetwork(...; directed=false, decision_rule=...)` with `:D1` (forcing,
+    type 2, the default), `:M1` (3), `:D2` (4), `:M2` (5) or `:C2` (6); see
+    [`DependentNetwork`](@ref). RSiena's double-step and contemporaneous model
+    types (7–11) are **not implemented**. The name `model_type` is kept because it
+    reads naturally in Julia, but its values never correspond to an RSiena
     `modelType` value.
 """
 mutable struct SienaAlgorithm
@@ -156,9 +157,9 @@ mutable struct SienaAlgorithm
             throw(ArgumentError("model_type must be :standard, :networkonly or " *
                                 ":behavioronly (which dependent variables co-evolve), " *
                                 "got :$model_type. Note this is not RSiena's " *
-                                "`modelType` (Siena.jl uses RSiena's default network " *
-                                "model type for each kind of network; the others " *
-                                "are not implemented)."))
+                                "`modelType`: the decision rule of an undirected " *
+                                "network is DependentNetwork(...; directed=false, " *
+                                "decision_rule=:D1/:M1/:D2/:M2/:C2)."))
         end
         if derivative_method ∉ (:score, :finite_difference)
             throw(ArgumentError("derivative_method must be :score or :finite_difference"))
@@ -473,7 +474,8 @@ first-subphase gain of `initial_gain / 2`, no diagonalisation or Dolby option, a
 finite-difference derivative as the phase-1/2 preconditioner, and capped Newton
 refinement before phase 3. Settings without an implementation here (`maxlike`, ...)
 are absent rather than silently ignored. Siena.jl's `model_type` is *not* RSiena's
-`modelType` (see the warning in [`SienaAlgorithm`](@ref)).
+`modelType` (see the warning in [`SienaAlgorithm`](@ref)); RSiena's model types 2–6
+for undirected networks are the `decision_rule` of [`DependentNetwork`](@ref).
 
 # Example
 ```julia

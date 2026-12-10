@@ -121,7 +121,10 @@ and include its influence effects; the network's covariate effects
 (`egoalcohol`, `simalcohol`, …), which models selection on the co-evolving behaviour.
 With two dependent variables the estimation is unconditional by default; use
 `SienaAlgorithm(conditional=true, condvar=:friendship)` to condition on one of them.
-An undirected relation is a `DependentNetwork(...; directed=false)`.
+An undirected relation is a `DependentNetwork(...; directed=false)`, optionally with
+a `decision_rule` (`:D1`, `:M1`, `:D2`, `:M2`, `:C2`) saying who decides about a tie.
+`include_effects!(...; type=:creation)` and `type=:endow` include the creation and
+maintenance (endowment) version of a network effect.
 
 Missing ties are not handled by the estimator. The NetworkCore bridge rejects masked
 dyads unless an explicit face-value conversion policy is supplied. Structural codes
@@ -132,5 +135,5 @@ RSiena, and five fitted s50 models (unconditional, conditional with a score test
 undirected, co-evolution, GWESP with an interaction) are compared with RSiena fits.
 Interactions (`include_interaction!`) and time-heterogeneity tests
 (`siena_time_test`) follow RSiena. Maximum likelihood, Bayesian estimation,
-multi-group data and initiative/pairwise network model types remain unavailable. See [Model Estimation](guide/estimation.md),
+multi-group data and double-step network model types remain unavailable. See [Model Estimation](guide/estimation.md),
 [Effects](@ref), and [Data Preparation](@ref) for details.

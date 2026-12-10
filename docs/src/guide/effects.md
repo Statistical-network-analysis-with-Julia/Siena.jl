@@ -156,8 +156,9 @@ statistic of the RSiena manual.
 
 ### Undirected networks
 
-`DependentNetwork(...; directed=false)`; RSiena's model type 2 (unilateral
-initiative, reciprocal confirmation).
+`DependentNetwork(...; directed=false)`, under any of the five decision rules
+(`decision_rule`, RSiena's model types 2–6): the effects and their statistics are
+the same, only who evaluates the change differs.
 
 | Siena.jl short name | Type | RSiena | Pinned |
 |:--|:--|:--|:--|
@@ -266,11 +267,48 @@ is also pinned by simulation: RSiena simulates 38 small models at fixed paramete
 (`test/fixtures/r/s50_dynamics.R`) and Siena.jl must reproduce the mean of every
 simulated statistic within Monte-Carlo error.
 
-### Endowment and creation effects
+### Creation and maintenance (endowment) effects
 
-[`EndowmentEffect`](@ref) and [`CreationEffect`](@ref) wrap a network effect so that
-it enters only tie dissolution or only tie creation. They work in simulation, but
-estimation refuses them (their moment statistics are not implemented).
+An evaluation effect weighs a tie the same whether it is being created or kept.
+RSiena's `type = "creation"` and `type = "endow"` separate the two (Snijders &
+Steglich 2026, §8.2), and so does `include_effects!`:
+
+```julia
+include_effects!(effects, :friendship, [:recip]; type=:endow)       # maintenance
+include_effects!(effects, :friendship, [:transTrip]; type=:creation)
+```
+
+A **creation** effect ([`CreationEffect`](@ref)) enters the objective function only
+when a tie is created; a **maintenance** effect ([`EndowmentEffect`](@ref)) only
+when a tie is dissolved, so a positive parameter protects ties with a high value of
+the effect. The entries are added to the effects table on first use, as
+`recipEndow`, `transTripCreate`, …, and are estimated, score-tested and time-tested
+like any other effect. The moment statistics are RSiena's:
+
+| Type | Statistic for one period |
+|:--|:--|
+| creation | ``\sum_{(i,j)\ \text{gained}} s_{ij}(x(t_{m+1}))``: the effect's tie statistics in the network at the end of the period, over the ties absent at its start |
+| maintenance | ``-\sum_{(i,j)\ \text{lost}} s_{ij}(x(t_m))``: its tie statistics in the network at the start of the period, over the ties gone at its end |
+
+(for `outAct`, `outActSqrt`, `inAct`, `inActSqrt` and `degPlus` RSiena takes the
+actor's degree at the start of the period in both). An evaluation effect and its
+creation and maintenance versions are linearly dependent — the evaluation effect is
+the special case of equal creation and maintenance parameters — so include at most
+two of the three.
+
+They are available for the network effects RSiena offers them for: on a directed
+network `outdegree`, `recip`, `transTrip`, `transMedTrip`, `transRecTrip`, `cycle3`,
+`transTies`, `gwespFF`/`gwespBB`/`gwespFB`, `inPop`, `inPopSqrt`, `outPop`, `inAct`,
+`inActSqrt`, `outAct`, `outActSqrt`, the covariate effects, `X`, `crprod` and
+`crprodRecip`; on an undirected network `outdegree`, `transTriads`, `transTies`,
+`gwesp`, `inPop`, `inPopSqrt`, `degPlus`, the covariate effects and `X`; on a
+two-mode network `outdegree`, `cycle4`, `inPop`, `inPopSqrt`, `outAct`,
+`outActSqrt`, `egoX`, `egoSqX` and `X`. Each of these statistics is pinned against
+`RSiena:::getTargets` (`s50_creation_endow.toml`), eight simulated models and a
+fitted model with a maintenance effect against RSiena. Three effects RSiena does
+offer are refused: for `outTrunc`, `outIso` and `gwdspFF` its creation/maintenance
+statistic does not depend on the ties gained or lost, so it cannot identify the
+parameter. Behaviour effects have no creation or maintenance version here.
 
 ### RSiena effects that are not implemented
 

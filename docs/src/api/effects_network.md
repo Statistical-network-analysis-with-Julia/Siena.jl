@@ -285,6 +285,12 @@ SimXTransTripEffect
 
 ## Endowment and Creation Effects
 
+Creation and maintenance (endowment) versions of a network effect, RSiena's
+`type = "creation"` and `type = "endow"`; include them with
+`include_effects!(...; type=:creation)` or `type=:endow`. Their moment statistic
+compares the start and the end of a period:
+`compute_statistic(effect, start_state, end_state, data)`.
+
 ### EndowmentEffect
 
 ```@docs

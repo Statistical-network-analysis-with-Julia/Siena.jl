@@ -215,8 +215,9 @@ function rsiena_interaction(spec::AbstractString)
     return Symbol(which), eff
 end
 
-# Data sets of test/fixtures/r/s50_dynamics.R.
-function dynamics_data(name::AbstractString)
+# Data sets of test/fixtures/r/s50_dynamics.R (and, with a `decision_rule`, of
+# s50_undirected_models.R: "und" and its cumulative, up-only version "und_up").
+function dynamics_data(name::AbstractString; decision_rule=:D1)
     waves = [read_int_matrix("s50$w.csv") for w in 1:3]
     smoke = read_int_matrix("s50s.csv")[:, 1]
     dc = [Float64(mod(i * 7 + j * 3, 5)) for i in 1:50, j in 1:50]
@@ -225,8 +226,11 @@ function dynamics_data(name::AbstractString)
     add_nodeset!(data, NodeSet(50))
     if name == "twomode"
         return s50_twomode_data(; alcohol=false)
-    elseif name == "und"
-        add_dependent!(data, DependentNetwork(:friendship, sym.(waves); directed=false))
+    elseif name in ("und", "und_up")
+        w = sym.(waves)
+        name == "und_up" && (w = [w[1], max.(w[1], w[2]), max.(w[1], w[2], w[3])])
+        add_dependent!(data, DependentNetwork(:friendship, w; directed=false,
+                                              decision_rule=decision_rule))
         add_covariate!(data, ConstantDyadCovariate(:dc, dc .+ dc'))
     else
         add_dependent!(data, DependentNetwork(:friendship, waves))
@@ -250,6 +254,9 @@ function dynamics_entry(entry::AbstractString)
     else
         first(rsiena_effect(string(var, "|", sn, "|", i1, "|", parm)))
     end
+    # RSiena's type column: creation and maintenance (endowment) versions
+    type == "endow" && (eff = EndowmentEffect(eff))
+    type == "creation" && (eff = CreationEffect(eff))
     return EffectEntry(eff; shortname=String(entry), include=true,
                        initial_value=parse(Float64, theta))
 end
@@ -1978,6 +1985,237 @@ end
         end
     end
 
+    @testset "Undirected decision rules (D.1, M.1, D.2, M.2, C.2)" begin
+        u1 = [0 1 0 0; 1 0 1 0; 0 1 0 0; 0 0 0 0]
+        u2 = [0 1 1 0; 1 0 1 0; 1 1 0 1; 0 0 1 0]
+        und(rule) = DependentNetwork(:u, [u1, u2]; directed=false, decision_rule=rule)
+        # Book codes, RSiena's names and RSiena's modelType integers.
+        @test DependentNetwork(:u, [u1, u2]; directed=false).decision_rule == :D1
+        @test DependentNetwork(:u, [u1, u2]).decision_rule == :standard
+        for (code, name, k) in ((:D1, :forcing, 2), (:M1, :initiative, 3),
+                                (:D2, :pairwise_forcing, 4), (:M2, :pairwise_mutual, 5),
+                                (:C2, :pairwise_joint, 6))
+            @test und(code).decision_rule == und(name).decision_rule ==
+                  und(k).decision_rule == code
+        end
+        @test_throws ArgumentError und(:D3)
+        @test_throws ArgumentError und(7)
+        @test_throws ArgumentError DependentNetwork(:u, [u1, u2]; decision_rule=:M1)
+        @test_throws ArgumentError DependentNetwork(:a, [ones(Int, 3, 2), ones(Int, 3, 2)];
+                                                    type=:twomode, decision_rule=:D2)
+
+        # The pair probabilities, against the definitions. Model: degree,
+        # transitive triads and the ego effect of smoke1, which makes the two
+        # actors' objective changes differ.
+        logistic(x) = 1 / (1 + exp(-x))
+        value = Dict("outdegree" => -0.7, "transTriads" => 0.9, "egosmoke1" => 0.8)
+        θ = Float64[]
+        for rule in (:D2, :M2, :C2)
+            data = dynamics_data("und"; decision_rule=rule)
+            effects = get_effects(data)
+            include_effects!(effects, :friendship, [:transTriads])
+            include_effects!(effects, :friendship, [:egoX]; interaction1=:smoke1)
+            θ = [value[nm] for nm in parameter_names(effects)[3:end]]
+            oset = build_objective_set(effects)
+            st = initialize!(NetworkState(), data, 1)
+            X = st.networks[:friendship]
+            seen = Set{Bool}()
+            for i in 1:50, j in 1:50
+                i == j && continue
+                a_i = compute_objective(oset, θ, st, data, i, j, :friendship)
+                a_j = compute_objective(oset, θ, st, data, j, i, :friendship)
+                p_i, p_j = logistic(a_i), logistic(a_j)
+                want = rule == :D2 ? p_i : rule == :C2 ? logistic(a_i + a_j) :
+                       X[i, j] == 0 ? p_i * p_j : 1 - (1 - p_i) * (1 - p_j)
+                @test pair_change_probability(effects, θ, st, data, i, j, :friendship) ≈ want
+                a_i != a_j && push!(seen, X[i, j] == 0)
+            end
+            @test seen == Set([true, false])     # asymmetric pairs, creation and dissolution
+            @test pair_change_probability(effects, θ, st, data, 3, 3, :friendship) == 0
+            # One actor's ministep is not defined for a pairwise rule.
+            @test_throws ArgumentError Siena.execute_network_ministep!(
+                st, oset, θ, data, 1, :friendship, MersenneTwister(1))
+        end
+        d1 = dynamics_data("und")
+        @test_throws ArgumentError pair_change_probability(
+            get_effects(d1), [-1.0], initialize!(NetworkState(), d1, 1), d1, 1, 2, :friendship)
+
+        # M.1: ego's choice is the standard one; a new tie needs the alter's
+        # confirmation, a dissolution does not. Empirical acceptance frequencies of
+        # one ego against the definition.
+        data = dynamics_data("und"; decision_rule=:M1)
+        effects = get_effects(data)
+        include_effects!(effects, :friendship, [:transTriads])
+        include_effects!(effects, :friendship, [:egoX]; interaction1=:smoke1)
+        oset = build_objective_set(effects)
+        base = initialize!(NetworkState(), data, 1)
+        ego = findfirst(i -> 2 <= sum(base.networks[:friendship][i, :]) <= 4, 1:50)
+        probs, alters = compute_network_choice_probs(oset, θ, base, data, ego, :friendship)
+        expected = 0.0                       # P(the ministep changes the network)
+        for (p, j) in zip(probs, alters)
+            j == 0 && continue
+            expected += base.networks[:friendship][ego, j] == 1 ? p :
+                p * logistic(compute_objective(oset, θ, base, data, j, ego, :friendship))
+        end
+        rng = MersenneTwister(11)
+        n_rep = 20_000
+        changed = 0
+        for _ in 1:n_rep
+            st = snapshot(base)
+            j = Siena.execute_network_ministep!(st, oset, θ, data, ego, :friendship, rng)
+            changed += j > 0
+            j > 0 && @assert st.networks[:friendship][ego, j] == st.networks[:friendship][j, ego] !=
+                             base.networks[:friendship][ego, j]
+            j == 0 && @assert Matrix(st.networks[:friendship]) == Matrix(base.networks[:friendship])
+        end
+        @test abs(changed / n_rep - expected) < 4 * sqrt(expected * (1 - expected) / n_rep)
+        @test expected < 1 - probs[1] - 0.05    # refusals are not negligible here
+
+        # Every rule keeps the network symmetric, stops a conditional period at the
+        # observed distance, and has a score function with mean zero (rates and
+        # objective parameters, a creation effect included).
+        for rule in (:M1, :D2, :M2, :C2)
+            data = dynamics_data("und"; decision_rule=rule)
+            effects = get_effects(data)
+            include_effects!(effects, :friendship, [:transTriads])
+            include_effects!(effects, :friendship, [:simX]; interaction1=:smoke1)
+            include_effects!(effects, :friendship, [:transTriads]; type=:creation)
+            pair = rule != :M1
+            θ5 = [pair ? 0.45 : 2.5, pair ? 0.4 : 2.0, rule == :C2 ? -1.2 : -2.0,
+                  0.4, 0.3, 0.2]
+            targets = [Siena._observed_distance(data, :friendship, p) for p in 1:2]
+            _, res = simulate_saom(data, effects, θ5; rng=MersenneTwister(9),
+                                   condvar=:friendship, cond_targets=targets)
+            for p in 1:2
+                x1 = Matrix(res[p].final_state.networks[:friendship])
+                @test issymmetric(x1)
+                @test sum(abs.(x1 .- data.dependents[:friendship].networks[p])) == targets[p]
+            end
+            pm = build_param_map(effects)
+            starts = Siena._observed_start_states(data)
+            n_sim = 600
+            S = zeros(n_sim, length(θ5))
+            Siena._run_simulations!(n_sim, true) do k
+                sacc = ScoreAccumulator(pm)
+                Siena._simulate_moments(data, effects, pm, starts, θ5, 1000 + k; scores=sacc)
+                S[k, :] = sacc.scores
+            end
+            z = vec(mean(S; dims=1)) ./ (vec(std(S; dims=1)) ./ sqrt(n_sim))
+            all(abs.(z) .< 4) || println(stderr, "score mean, rule $rule: z=", round.(z; digits=1))
+            @test all(abs.(z) .< 4)
+            # ... and the score-function derivative agrees with finite differences.
+            D_score = Siena.estimate_derivative_matrix_score(
+                data, effects, θ5, 2000, MersenneTwister(3))
+            D_fd = Siena.estimate_derivative_matrix(
+                data, effects, θ5, 2000, MersenneTwister(4))
+            rel = abs.(diag(D_score) .- diag(D_fd)) ./ abs.(diag(D_fd))
+            all(rel .< 0.25) || println(stderr, "derivative, rule $rule: ",
+                                        round.(diag(D_score); digits=2), " vs ",
+                                        round.(diag(D_fd); digits=2))
+            @test all(rel .< 0.25)
+        end
+
+        # Rate effects in a pairwise model: the pair (i, j) has rate λ_i λ_j.
+        data = dynamics_data("und"; decision_rule=:D2)
+        effects = get_effects(data)
+        include_effects!(effects, :friendship, [:RateX]; interaction1=:smoke1)
+        pm = build_param_map(effects)
+        θr = [0.45, 0.4, 0.4, -2.2]
+        @test occursin("smoke1", pm.free[3].name) || pm.free[3].effect isa CovariateRateEffect
+        starts = Siena._observed_start_states(data)
+        S = zeros(600, 4)
+        Siena._run_simulations!(600, true) do k
+            sacc = ScoreAccumulator(pm)
+            Siena._simulate_moments(data, effects, pm, starts, θr, 2000 + k; scores=sacc)
+            S[k, :] = sacc.scores
+        end
+        z = vec(mean(S; dims=1)) ./ (vec(std(S; dims=1)) ./ sqrt(600))
+        @test all(abs.(z) .< 4)
+    end
+
+    @testset "Golden: RSiena model types 3-6 for undirected networks" begin
+        # test/fixtures/r/s50_undirected_models.R. (1) RSiena simulations at fixed
+        # parameters under modelType 3 (M.1), 4 (D.2), 6 (C.2) and, on an up-only
+        # panel, 5 (M.2): mean and sd of every simulated statistic.
+        g = NetworkCore.load_golden(joinpath(@__DIR__, "fixtures",
+                                          "s50_undirected_models.toml"))
+        v = g.values
+        n_r = v["n3"]; n_j = 300
+        zs = Dict{String, Vector{Float64}}()
+        for key in v["models"]
+            entries = v["$(key)_entries"]
+            data = dynamics_data(v["$(key)_data"]; decision_rule=v["$(key)_model_type"])
+            m, sd = dynamics_simulate(data, entries; n_sim=n_j, seed=1)
+            m_r = Float64.(v["$(key)_mean"]); sd_r = Float64.(v["$(key)_sd"])
+            zs[key] = (m .- m_r) ./ sqrt.(sd_r .^ 2 ./ n_r .+ sd .^ 2 ./ n_j .+ 1e-12)
+        end
+        for key in ("m3", "m4", "m5", "m6")
+            all(abs.(zs[key]) .< 4.5) || println(stderr, "decision rule dynamics $key: z=",
+                                                 round.(zs[key]; digits=1))
+            @test all(abs.(zs[key]) .< 4.5)
+        end
+        # RSiena 1.6.6's model type 5 uses 1/(1 + exp(x)) for the partner's
+        # probability when its logit x is positive (a sign slip in
+        # calculateModelTypeBProbabilities). Siena.jl follows the definition, so on
+        # an ordinary panel, where dissolving a tie has a positive logit, the two
+        # differ; the up-only panel above never takes that branch. If this starts
+        # to fail, RSiena was fixed: regenerate and pin M.2 on the ordinary panel.
+        @test maximum(abs, zs["m5bug"]) > 4.5
+
+        # (2) Twenty conditional RSiena fits per model type 3, 4 and 6.
+        n_r = v["n_fits"]
+        for (k, rule) in ((3, :M1), (4, :D2), (6, :C2))
+            data = dynamics_data("und"; decision_rule=rule)
+            effects = get_effects(data)
+            include_effects!(effects, :friendship, [:transTriads])
+            include_effects!(effects, :friendship, [:simX]; interaction1=:smoke1)
+            fits = [siena07(data, effects; rng=MersenneTwister(s),
+                            algorithm=siena_algorithm(verbose=false))
+                    for s in fixture_seeds(1)]
+            @test all(f -> f.converged && f.conditional, fits)
+            @test fits[1].parameter_names == ["outdegree", "transTriads", "simsmoke1"]
+            θ = reduce(vcat, permutedims(f.estimates) for f in fits)
+            se = reduce(vcat, permutedims(f.standard_errors) for f in fits)
+            rates = reduce(vcat, permutedims(f.rate_estimates[:friendship]) for f in fits)
+            rse = reduce(vcat, permutedims(f.rate_standard_errors[:friendship]) for f in fits)
+            @test mc_close(θ, v["fit$(k)_coefficients"], v["fit$(k)_coefficients_seed_sd"];
+                           n_r, label="rule $rule θ")
+            @test mc_close(se, v["fit$(k)_std_errors"], v["fit$(k)_std_errors_seed_sd"];
+                           n_r, label="rule $rule se")
+            # RSiena reports the mean stopping time T at simulation rate 1. For a
+            # pairwise rule the total rate is ∝ ρ², so ρ = sqrt(T), with sd
+            # sd(T) / (2 sqrt(T)) by the delta method.
+            r = Float64.(v["fit$(k)_rates"]); r_sd = Float64.(v["fit$(k)_rates_seed_sd"])
+            vr = Float64.(v["fit$(k)_rate_std_errors"])
+            vr_sd = Float64.(v["fit$(k)_rate_std_errors_seed_sd"])
+            if rule != :M1
+                vr = vr ./ (2 .* sqrt.(r)); vr_sd = vr_sd ./ (2 .* sqrt.(r))
+                r_sd = r_sd ./ (2 .* sqrt.(r)); r = sqrt.(r)
+            end
+            @test mc_close(rates, r, r_sd; n_r, label="rule $rule rates")
+            @test mc_close(rse, vr, vr_sd; n_r, label="rule $rule rate se")
+        end
+
+        # Unconditional estimation finds the same model (and the same rate
+        # parameter as the conditional fit: the ρ² scale is consistent), from the
+        # data-based starting values; M.2 has no usable RSiena fit to compare with.
+        for rule in (:D2, :M2)
+            data = dynamics_data("und"; decision_rule=rule)
+            effects = get_effects(data)
+            include_effects!(effects, :friendship, [:transTriads])
+            cond = siena07(data, effects; rng=MersenneTwister(1),
+                           algorithm=siena_algorithm(verbose=false))
+            unc = siena07(data, effects; rng=MersenneTwister(1),
+                          algorithm=siena_algorithm(verbose=false, conditional=false))
+            @test cond.converged && unc.converged && !unc.conditional
+            @test isapprox(unc.rate_estimates[:friendship], cond.rate_estimates[:friendship];
+                           rtol=0.05)
+            @test isapprox(unc.estimates[3:4], cond.estimates; atol=0.12)
+            @test gof(cond; n_sim=20, rng=MersenneTwister(1)) !== nothing
+            @test siena_time_test(cond) isa SienaTimeTest
+        end
+    end
+
     @testset "GOF: fixed cumulative levels, joined periods, exact size" begin
         # A correct model must be rejected about 5% of the time at the 5% level.
         # Data are simulated from a known θ and tested at that θ with the pooled
@@ -3303,10 +3541,12 @@ end
                                               allow_only=false))
         effects = get_effects(data)
 
-        # endowment effects are rejected
+        # a creation/maintenance effect RSiena does not define is rejected, by
+        # include_effects! and (for a hand-made entry) by the fit
+        @test_throws ArgumentError include_effects!(effects, :net, [:between]; type=:endow)
         Siena.add_effect!(effects,
-            EffectEntry(EndowmentEffect(ReciprocityEffect(:net));
-                        shortname="recipEndow", include=true))
+            EffectEntry(EndowmentEffect(BetweennessEffect(:net));
+                        shortname="betweenEndow", include=true))
         include_effects!(effects, :net, [:outdegree])
         @test_throws ArgumentError siena07(data, effects;
                                            algorithm=siena_algorithm(verbose=false, allow_unconverged=true, refine_max=0))
@@ -3376,34 +3616,191 @@ end
         @test count(==(2), raw) > 0
     end
 
-    @testset "Creation effects enter the objective only for tie creation" begin
-        # RSiena's creation effects: the wrapped effect's change statistic counts
-        # only when ego adds a tie. Estimation of creation (and endowment) parameters
-        # is refused with an explanatory error.
+    @testset "Creation and maintenance effects: objective, statistics, include_effects!" begin
+        # RSiena's type = "creation" / "endow": the wrapped effect's change statistic
+        # counts only when ego adds (drops) a tie.
         data = s50_data()
         st = initialize!(NetworkState(), data, 1)
         effects = SienaEffects()
         add_effect!(effects, EffectEntry(BasicRateEffect(:friendship, 1); include=true))
         add_effect!(effects, EffectEntry(BasicRateEffect(:friendship, 2); include=true))
         ce = CreationEffect(ReciprocityEffect(:friendship))
+        ee = EndowmentEffect(ReciprocityEffect(:friendship))
         @test effect_type(ce) == :creation && Siena.effect_name(ce) == :recipCreate
+        @test effect_type(ee) == :endow && Siena.effect_name(ee) == :recipEndow
         add_effect!(effects, EffectEntry(ce; include=true))
+        add_effect!(effects, EffectEntry(ee; include=true))
         oset = build_objective_set(effects)
         X = st.networks[:friendship]
         for i in 1:10, j in 1:50
             i == j && continue
-            got = compute_objective(oset, [1.7], st, data, i, j, :friendship)
-            # creation (no tie yet): 1.7 x reciprocity change statistic; dissolution: 0
-            @test got ≈ (X[i, j] == 0 ? 1.7 * X[j, i] : 0.0)
+            got = compute_objective(oset, [1.7, 0.6], st, data, i, j, :friendship)
+            # creation (no tie yet): 1.7 x the reciprocity change statistic;
+            # dissolution: -0.6 x it (the maintenance effect only)
+            @test got ≈ (X[i, j] == 0 ? 1.7 * X[j, i] : -0.6 * X[j, i])
         end
-        add_effect!(effects, EffectEntry(OutdegreeEffect(:friendship); include=true))
+
+        # Statistics by hand. Lost over the period: 2->1 and 3->2 (both reciprocated
+        # at the start); gained: 1->3 (reciprocated at the end) and 2->4 (not).
+        w1 = [0 1 0 0; 1 0 1 0; 1 1 0 0; 0 0 0 0]
+        w2 = [0 1 1 0; 0 0 1 1; 1 0 0 0; 0 0 0 0]
+        d = siena_data()
+        add_dependent!(d, DependentNetwork(:net, [w1, w2]))
+        s1 = initialize!(NetworkState(), d, 1)
+        s2 = initialize!(NetworkState(), d, 2; period=1)
+        stat(e) = compute_statistic(e, s1, s2, d)
+        @test stat(EndowmentEffect(OutdegreeEffect(:net))) == -2
+        @test stat(CreationEffect(OutdegreeEffect(:net))) == 2
+        @test stat(EndowmentEffect(ReciprocityEffect(:net))) == -2
+        @test stat(CreationEffect(ReciprocityEffect(:net))) == 1
+        # transTrip: the tie statistic is the number of two-paths i -> h -> j, in the
+        # start network for lost ties (2->1 via 3; 3->2 via 1) and in the end
+        # network for gained ones (1->3 via 2; 2->4: none).
+        @test stat(EndowmentEffect(TransitiveTripletsEffect(:net))) == -2
+        @test stat(CreationEffect(TransitiveTripletsEffect(:net))) == 1
+        # outAct uses the START outdegree for both (RSiena): lost by 2 (outdeg 2)
+        # and 3 (2); gained by 1 (1) and 2 (2).
+        @test stat(EndowmentEffect(OutdegreeActivityEffect(:net))) == -4
+        @test stat(CreationEffect(OutdegreeActivityEffect(:net))) == 3
+        # The one-state method cannot know what was gained or lost.
+        @test_throws ArgumentError compute_statistic(ce, st, data)
+
+        # include_effects!(...; type=) adds the entry on first use and reuses it.
+        effects = get_effects(data)
+        n0 = length(effects.effects)
+        include_effects!(effects, :friendship, [:recip]; type=:endow)
+        include_effects!(effects, :friendship, [:simX]; interaction1=:smoke1,
+                         type=:creation, initial_value=0.3)
+        @test length(effects.effects) == n0 + 2
+        incl = [(e.shortname, effect_type(e.effect), e.initial_value)
+                for e in get_included_effects(effects) if !(e.effect isa RateEffect)]
+        @test incl == [("outdegree", :eval, 0.0), ("recip", :eval, 0.0),
+                       ("recipEndow", :endow, 0.0), ("simsmoke1Create", :creation, 0.3)]
+        include_effects!(effects, :friendship, [:recip]; type=:endow, fix=true, test=true)
+        @test length(effects.effects) == n0 + 2
+        entry = only(e for e in effects if e.shortname == "recipEndow")
+        @test entry.fix && entry.test && entry.name == "reciprocity: maintenance"
+        include_effects!(effects, :friendship, [:recipEndow]; include=false)   # by its name
+        @test !entry.include
+        # Refusals: an unknown type, effects RSiena has no such version of, effects
+        # whose RSiena statistic ignores the gained/lost ties, non-network effects.
+        @test_throws ArgumentError include_effects!(effects, :friendship, [:recip]; type=:maintain)
+        for sn in (:between, :nbrDist2, :denseTriads, :outPopSqrt, :isolateNet)
+            @test_throws ArgumentError include_effects!(effects, :friendship, [sn]; type=:creation)
+        end
         err = try
-            siena07(data, effects; algorithm=siena_algorithm(verbose=false))
-            nothing
+            include_effects!(effects, :friendship, [:outTrunc]; type=:endow); nothing
         catch e
             e
         end
-        @test err isa ArgumentError && occursin("creation", err.msg)
+        @test err isa ArgumentError && occursin("does not depend on the ties", err.msg)
+        @test_throws ArgumentError include_effects!(effects, :friendship, [:Rate]; type=:endow)
+        @test length(effects.effects) == n0 + 2          # refusals left the table alone
+        co = s50_data(; alcohol=true)
+        @test_throws ArgumentError include_effects!(get_effects(co), :alcohol, [:linear];
+                                                    type=:endow)
+        und = get_effects(s50_data(; undirected=true))
+        @test_throws ArgumentError include_effects!(und, :friendship, [:outAct]; type=:endow)
+        include_effects!(und, :friendship, [:transTriads]; type=:creation)
+        @test any(e -> e.include && e.shortname == "transTriadsCreate", und)
+    end
+
+    @testset "Golden: RSiena creation and maintenance (endowment) effects" begin
+        # test/fixtures/r/s50_creation_endow.R. (1) RSiena:::getTargets for the
+        # endow and creation rows of every catalogue effect that has them, on the
+        # directed, undirected and two-mode panels: the STATISTICS.
+        g = NetworkCore.load_golden(joinpath(@__DIR__, "fixtures", "s50_creation_endow.toml"))
+        v = g.values
+        function change_target(data, spec, T)
+            eff, _ = rsiena_effect(spec)
+            effects = SienaEffects()
+            add_effect!(effects, EffectEntry(T(eff); shortname="x", include=true))
+            validate_effects(data, effects)
+            return only(compute_target_statistics(data, effects))
+        end
+        # RSiena offers these too, but its statistic for them ignores the ties
+        # gained or lost; Siena.jl refuses them (and says why).
+        unidentified = ("outTrunc", "outIso", "gwdspFF")
+        n_pinned = 0
+        for (kind, data) in (("directed", s50_catalogue_data()),
+                             ("undirected", s50_catalogue_data(; undirected=true)),
+                             ("twomode", s50_twomode_data()))
+            specs = v["$(kind)_specs"]
+            for (k, spec) in enumerate(specs), (T, key) in ((EndowmentEffect, "endow"),
+                                                            (CreationEffect, "creation"))
+                if split(spec, '|')[2] in unidentified
+                    @test_throws ArgumentError change_target(data, spec, T)
+                    continue
+                end
+                got = change_target(data, spec, T)
+                isapprox(got, v["$(kind)_$key"][k]; atol=1e-9) ||
+                    println(stderr, "$kind $spec $key: julia=$got rsiena=",
+                            v["$(kind)_$key"][k])
+                @test isapprox(got, v["$(kind)_$key"][k]; atol=1e-9)
+                n_pinned += 1
+            end
+            # What RSiena does not offer, Siena.jl does not either ...
+            for spec in v["$(kind)_unavailable"]
+                @test_throws ArgumentError change_target(data, spec, EndowmentEffect)
+            end
+            # ... and nothing outside the pinned catalogue has such a version.
+            pinned = Set(Symbol(split(sp, '|')[2] == "gwesp" ? "gwespFF" : split(sp, '|')[2])
+                         for sp in specs)
+            for entry in get_effects(data)
+                entry.effect isa NetworkEffect || continue
+                isempty(Siena._change_type_kinds(entry.effect)) && continue
+                Symbol(kind) in Siena._change_type_kinds(entry.effect) || continue
+                Siena._network_kind(data.dependents[Siena.target_variable(entry.effect)]) ==
+                    Symbol(kind) || continue
+                @test Siena.effect_name(entry.effect) in pinned
+            end
+        end
+        @test n_pinned == 2 * count(sp -> !(split(sp, '|')[2] in unidentified),
+                                    vcat(v["directed_specs"], v["undirected_specs"],
+                                         v["twomode_specs"]))
+        @test n_pinned > 150
+
+        # (2) RSiena simulations at fixed parameters of eight models with creation
+        # and maintenance effects: the direction-dependent OBJECTIVE FUNCTION.
+        n_r = v["n3"]; n_j = 300
+        for key in v["models"]
+            entries = v["$(key)_entries"]
+            m, sd = dynamics_simulate(dynamics_data(v["$(key)_data"]), entries;
+                                      n_sim=n_j, seed=1)
+            m_r = Float64.(v["$(key)_mean"]); sd_r = Float64.(v["$(key)_sd"])
+            z = (m .- m_r) ./ sqrt.(sd_r .^ 2 ./ n_r .+ sd .^ 2 ./ n_j .+ 1e-12)
+            all(abs.(z) .< 4.5) || println(stderr, "creation/endow dynamics $key: z=",
+                                           round.(z; digits=1))
+            @test all(abs.(z) .< 4.5)
+        end
+
+        # (3) Twenty RSiena fits of a model with reciprocity as evaluation AND
+        # maintenance effect: the ESTIMATOR (estimates, standard errors, rates).
+        data = s50_data()
+        effects = get_effects(data)
+        include_effects!(effects, :friendship, [:transTrip])
+        include_effects!(effects, :friendship, [:recip]; type=:endow)
+        include_effects!(effects, :friendship, [:simX]; interaction1=:smoke1)
+        order = ["outdegree", "recip", "recipEndow", "transTrip", "simsmoke1"]
+        fits = [siena07(data, effects; rng=MersenneTwister(s),
+                        algorithm=siena_algorithm(verbose=false)) for s in fixture_seeds(1)]
+        perm = [findfirst(==(o), fits[1].parameter_names) for o in order]
+        @test all(f -> f.converged && f.conditional, fits)
+        θ = reduce(vcat, permutedims(f.estimates[perm]) for f in fits)
+        se = reduce(vcat, permutedims(f.standard_errors[perm]) for f in fits)
+        rates = reduce(vcat, permutedims(f.rate_estimates[:friendship]) for f in fits)
+        n_r = v["n_fits"]
+        @test mc_close(θ, v["coefficients"], v["coefficients_seed_sd"]; n_r, label="endow θ")
+        @test mc_close(se, v["std_errors"], v["std_errors_seed_sd"]; n_r, label="endow se")
+        @test mc_close(rates, v["rates"], v["rates_seed_sd"]; n_r, label="endow rates")
+        # The score-type test and the time test run on the extended moment vector.
+        tested = get_effects(data)
+        include_effects!(tested, :friendship, [:recip]; type=:creation, fix=true, test=true)
+        fit = siena07(data, tested; rng=MersenneTwister(4),
+                      algorithm=siena_algorithm(verbose=false))
+        @test fit.score_test !== nothing && isfinite(fit.score_test.chisq)
+        @test siena_time_test(fits[1]) isa SienaTimeTest
+        @test gof(fits[1]; n_sim=20, rng=MersenneTwister(1)) !== nothing
     end
 
     @testset "TwoModeWithinEffect: own-setting events, by brute force" begin
@@ -3526,6 +3923,10 @@ end
         add_edge!(unets[1], 1, 2)
         add_edge!(unets[2], 1, 2); add_edge!(unets[2], 3, 4)
         depu = DependentNetwork(:acquaintance, unets)
+        @test depu.decision_rule == :D1 && dep.decision_rule == :standard
+        @test DependentNetwork(:acquaintance, unets; decision_rule=:M2).decision_rule == :M2
+        @test DependentNetwork(:acquaintance, unets; decision_rule=4).decision_rule == :D2
+        @test_throws ArgumentError DependentNetwork(:friendship, nets; decision_rule=:C2)
         @test depu.directed == false
         @test all(M == M' for M in depu.networks)
         @test depu.networks[2][3, 4] == 1 == depu.networks[2][4, 3]

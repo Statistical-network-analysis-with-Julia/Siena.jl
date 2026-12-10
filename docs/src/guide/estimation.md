@@ -222,10 +222,63 @@ not implemented.
 `model_type=:networkonly` freezes behaviors; `:behavioronly` freezes networks.
 The frozen variables remain readable by effects of the simulated variables, but their
 own effects leave the free parameter vector. `:standard` simulates all dependents.
-This setting is different from RSiena's `modelType`. Siena.jl uses RSiena's default
-network model for each kind of network (the standard model for directed networks,
-the forcing model, type 2, for undirected ones); initiative, pairwise and double-step
-models are not implemented.
+This setting is different from RSiena's `modelType`, which chooses the decision
+rule of a network; in Siena.jl that is a property of the network (next section).
+
+## Decision rules for undirected networks
+
+A tie of an undirected network belongs to two actors, so the model must say who
+decides about it. Snijders & Pickup (2017) and Snijders & Steglich (2026, ch. 18)
+define five rules, which RSiena selects with `modelType = 2, …, 6` and Siena.jl with
+the `decision_rule` of the network:
+
+```julia
+DependentNetwork(:friendship, waves; directed=false, decision_rule=:M1)
+```
+
+| Rule | RSiena | Opportunity | Outcome |
+|:--|:--|:--|:--|
+| `:D1` forcing (default) | 2 | actor ``i`` | ``i`` chooses a partner ``j`` (or no change) by the usual multinomial choice and imposes the creation or dissolution of ``i–j`` |
+| `:M1` initiative | 3 | actor ``i`` | as D.1; a proposed *new* tie is confirmed by ``j`` with probability ``p_j``; dissolution is unilateral |
+| `:D2` pairwise forcing | 4 | pair ``(i, j)`` | the tie changes with probability ``p_i`` |
+| `:M2` pairwise mutual | 5 | pair ``(i, j)`` | created with probability ``p_i p_j``, dissolved with ``1 - (1-p_i)(1-p_j)`` |
+| `:C2` pairwise joint | 6 | pair ``(i, j)`` | changed with probability ``\mathrm{logistic}(\Delta_i + \Delta_j)`` |
+
+Here ``\Delta_i`` is the change of actor ``i``'s objective function if the tie
+``i–j`` were toggled and ``p_i = \mathrm{logistic}(\Delta_i)``
+([`pair_change_probability`](@ref) returns the probability for a pair). The RSiena
+names (`:forcing`, `:initiative`, `:pairwise_forcing`, `:pairwise_mutual`,
+`:pairwise_joint`) and integers `2`–`6` are accepted as well. Effects, target
+statistics, conditional and unconditional estimation, creation and maintenance
+effects, score tests, the time test and goodness of fit work the same under every
+rule.
+
+Three things to know about the pairwise rules:
+
+- **The rate is on another scale.** The ordered pair ``(i, j)`` gets the
+  opportunity at rate ``\lambda_i \lambda_j``, so with a basic rate ``\rho`` there
+  are ``n(n-1)\rho^2`` opportunities per unit of time, each about one given tie.
+  A rate of 0.6 in a D.2 model and a rate of 4 in a D.1 model can describe the
+  same amount of change. RSiena reports, for a conditional fit, the mean stopping
+  time at simulation rate 1, which for these rules is ``\rho^2``; Siena.jl reports
+  ``\rho``, the parameter that reproduces the data in an unconditional simulation
+  (the two modes agree, and a test pins it).
+- **Starting values.** From a degree parameter of 0 every tie would flip with
+  probability ½ and the amount of change would say nothing about the rate, so for
+  these rules the degree parameter and the rates start from data-based values
+  (the observed density and the observed amount of change) unless you set them.
+- **M.2 and RSiena.** RSiena 1.6.6 computes the partner's probability under model
+  type 5 as ``1/(1+e^{x})`` instead of ``1/(1+e^{-x})`` when its logit ``x`` is
+  positive — typically when a tie is dissolved. Siena.jl follows the definition
+  in the table, so its M.2 results differ from RSiena's on ordinary data; the two
+  agree, and are pinned, on a panel where that branch is never taken. D.2, C.2
+  and M.1 agree with RSiena in simulated dynamics and in fitted estimates,
+  standard errors and rates.
+
+Rate effects other than the basic rate keep the pair rate ``\lambda_i \lambda_j``
+exactly (the first actor is drawn with probability proportional to
+``\lambda_i(\Lambda - \lambda_i)``); RSiena draws it proportional to
+``\lambda_i``, which differs when rates vary between actors.
 
 ## Practical checks
 
@@ -237,7 +290,7 @@ or exception must not be bypassed merely to obtain interpretable coefficients.
 Results hold independent copies of data and effects. To seed a subsequent fit with
 previous estimates, explicitly match entries by `result.parameter_names`; do not assume
 that adding effects preserves positions. Missing ties, period-dummy effects
-(`sienaTimeFix`) and endowment/creation parameter estimation are not supported.
+(`sienaTimeFix`) and creation/maintenance effects of behaviours are not supported.
 Structural-status changes between waves do not receive RSiena's correction.
 
 ## Names changed before the first release

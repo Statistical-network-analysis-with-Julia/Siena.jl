@@ -86,7 +86,7 @@ println(n_waves(panel))
 
 The conversion preserves directedness (undirected networks yield symmetric
 matrices and `directed=false`, which Siena.jl models with RSiena's model type 2 for
-non-directed networks), maps two-mode networks (`network(n; bipartite=n₁)` or
+non-directed networks unless a `decision_rule` is given), maps two-mode networks (`network(n; bipartite=n₁)` or
 `BipartiteNetwork`) to `:twomode` dependent variables whose ties run from the
 mode-1 actors to the mode-2 nodes (a directed two-mode network with an arc from
 mode 2 to mode 1 is refused, since that variable cannot hold it), and validates
@@ -245,14 +245,34 @@ RSiena fits per panel, including the rate standard error of the restricted perio
 
 ## Undirected Networks
 
-`DependentNetwork(name, waves; directed=false)` declares a symmetric network. It
-evolves under RSiena's default model for non-directed networks, model type 2
-(*unilateral initiative and reciprocal confirmation*): the actor with the
-opportunity chooses an alter with its objective function and the edge changes in
-both directions. Only the effects RSiena defines for symmetric networks are offered
-(`transTriads`, `degPlus`, …; `recip` or `transTrip` are refused), with RSiena's
-target statistics (an edge counts once). The other RSiena model types (initiative,
-pairwise, …) are not implemented.
+`DependentNetwork(name, waves; directed=false)` declares a symmetric network: an
+edge is created or dissolved in both directions at once. Only the effects RSiena
+defines for symmetric networks are offered (`transTriads`, `degPlus`, …; `recip` or
+`transTrip` are refused), with RSiena's target statistics (an edge counts once).
+
+Who decides about an edge is the `decision_rule` keyword — the five models of
+Snijders & Pickup (2017) and Snijders & Steglich (2026, ch. 18), RSiena's
+`modelType` 2–6:
+
+| `decision_rule` | RSiena | Who gets the opportunity | How the edge changes |
+|:--|:--|:--|:--|
+| `:D1` (default) | 2, forcing | one actor | chooses a partner (or no change) and imposes the change |
+| `:M1` | 3, initiative | one actor | as D.1, but a new edge needs the partner's confirmation |
+| `:D2` | 4, pairwise forcing | a pair | one of the two decides about that edge |
+| `:M2` | 5, pairwise mutual | a pair | both must agree to create; either can dissolve |
+| `:C2` | 6, pairwise joint | a pair | the sum of the two evaluations decides |
+
+```julia
+DependentNetwork(:friendship, waves; directed=false, decision_rule=:M1)
+```
+
+Simulation, estimation (conditional and unconditional), score tests, the time test
+and goodness of fit work for all five. In the pairwise models the pair `(i, j)` gets
+the opportunity at rate `λ_i λ_j`, so a basic rate `ρ` means `ρ²` opportunities per
+ordered pair and is not comparable with a one-actor rate. Simulated dynamics and
+fits are pinned against RSiena for model types 3, 4 and 6, and for type 5 on a
+panel where RSiena 1.6.6 is unaffected by a sign slip in its partner probability
+(Siena.jl follows the definition; see the estimation guide).
 
 ```julia
 sym(x) = max.(x, x')
@@ -389,10 +409,11 @@ limitations" lists the same items.
   the RSiena manual describes; the basic rates are then common to the groups.)
 - **Period-dummy effects** (`sienaTimeFix`): `siena_time_test` detects time
   heterogeneity, but the remedy is to fit periods separately.
-- **Endowment and creation effects in estimation** (simulation only).
-- **Network model types other than RSiena's defaults** (standard model for
-  directed, forcing model for undirected networks): initiative, pairwise and
-  double-step models; the absorbing behaviour model; continuous behaviour.
+- **Creation and maintenance (endowment) effects for behaviours** (they are
+  available for networks: `include_effects!(...; type=:creation)` / `type=:endow`).
+- **RSiena's double-step and contemporaneous network model types** (7–11; the
+  five decision rules for undirected networks, types 2–6, are implemented); the
+  absorbing behaviour model; continuous behaviour.
 - **Missing data**: `NA` tie values are refused; missing covariate values are
   refused unless `missing=:mean` imputes the mean (RSiena's rule, but those
   actors still enter the target statistics here).

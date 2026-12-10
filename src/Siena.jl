@@ -218,6 +218,7 @@ export EstimationPhase, PHASE_1, PHASE_2, PHASE_3
 # Simulation
 export simulate_saom, simulate_period!, snapshot
 export compute_objective, compute_network_choice_probs, compute_behavior_choice_probs
+export pair_change_probability
 export SimulationResult
 export ParameterMap, build_param_map, parameter_names, objective_theta, basic_rate
 export simulated_variables, restrict_effects
@@ -249,6 +250,7 @@ include("effects/behavior.jl")
 include("effects/rate.jl")
 include("effects/twomode.jl")
 include("effects/interaction.jl")
+include("effects/changetype.jl")
 include("effects/registry.jl")
 include("algorithm.jl")
 include("simulation.jl")
@@ -504,7 +506,8 @@ end
 """
     include_effects!(effects::SienaEffects, variable::Symbol, effect_names::Vector{Symbol};
                     interaction1=nothing, initial_value=nothing, fix::Bool=false,
-                    test::Bool=false, strict::Bool=true, include::Bool=true)
+                    test::Bool=false, strict::Bool=true, include::Bool=true,
+                    type::Symbol=:eval)
 
 Include effects in the model by short name. Counterpart of R's `includeEffects()`.
 
@@ -539,6 +542,16 @@ Pass `strict=false` to warn and skip unmatched names instead.
 - `strict`: Throw (default) rather than warn when a requested effect does not exist
 - `include`: `false` excludes the named effects (their `fix`/`test` flags are
   cleared) instead of including them
+- `type`: `:eval` (default), `:creation` or `:endow` — RSiena's `type` argument. A
+  **creation** effect enters the objective function only when a tie is created, a
+  **maintenance** (endowment) effect only when a tie is dissolved; the evaluation
+  effect counts in both. The entry is added to the effects table on first use, under
+  the evaluation effect's short name with `Create` or `Endow` appended
+  (`:recipCreate`, `:recipEndow`), and is estimated by the Method of Moments like
+  any other effect (see [`CreationEffect`](@ref), [`EndowmentEffect`](@ref)).
+  Available for the network effects RSiena offers these types for. An evaluation
+  effect together with *both* its creation and its maintenance version is not
+  identified: include at most two of the three.
 
 # Example
 ```julia
@@ -553,13 +566,18 @@ include_effects!(effects, :advice, [:transTrip]; fix=true, test=true)  # score t
 length(get_included_effects(effects))      # 6: a rate, outdegree, recip and 3 added
 include_effects!(effects, :advice, [:recip]; include=false)            # opt out
 length(get_included_effects(effects))      # 5
+include_effects!(effects, :advice, [:recip]; type=:endow)              # maintenance
+[e.shortname for e in get_included_effects(effects)][end]              # "recipEndow"
 ```
 """
 function include_effects!(effects::SienaEffects, variable::Symbol, effect_names::Vector{Symbol};
                          interaction1::Union{Nothing, Symbol}=nothing,
                          initial_value::Union{Nothing, Real}=nothing,
                          fix::Bool=false, test::Bool=false, strict::Bool=true,
-                         include::Bool=true)
+                         include::Bool=true, type::Symbol=:eval)
+    type in (:eval, :endow, :creation) || throw(ArgumentError(
+        "type must be :eval (evaluation), :creation or :endow (maintenance), " *
+        "got :$type"))
     !include && (fix || test || initial_value !== nothing) && throw(ArgumentError(
         "include=false excludes effects from the model; it cannot be combined with " *
         "fix=true, test=true or initial_value"))
@@ -567,8 +585,12 @@ function include_effects!(effects::SienaEffects, variable::Symbol, effect_names:
         "test=true requires fix=true: the score-type test (RSiena's test=TRUE) " *
         "evaluates an effect held fixed at its initial value (usually 0) without " *
         "estimating it. Pass fix=true, test=true."))
+    # Names are looked up among the evaluation effects; `type` then selects the
+    # creation or maintenance version of each hit.
     candidates = [entry for entry in effects.effects
-                  if target_variable(entry.effect) == variable]
+                  if target_variable(entry.effect) == variable &&
+                     (type === :eval ||
+                      !(entry.effect isa Union{EndowmentEffect, CreationEffect}))]
     selected = EffectEntry[]
     missed = Symbol[]
     for name in effect_names
@@ -578,6 +600,20 @@ function include_effects!(effects::SienaEffects, variable::Symbol, effect_names:
             hits = [entry for entry in candidates if _matches(entry, alias, interaction1)]
         end
         isempty(hits) ? push!(missed, name) : append!(selected, hits)
+    end
+    if type !== :eval && (isempty(missed) || !strict)
+        # Check every hit before touching the table (atomic), then swap each
+        # evaluation entry for its creation/maintenance entry, made on first use.
+        kind = get(effects.kinds, variable, nothing)
+        for entry in selected
+            entry.effect isa NetworkEffect && effect_type(entry.effect) === :eval &&
+                !(entry.effect isa InteractionEffect) || throw(ArgumentError(
+                "type=:$type is available for network effects only (not for " *
+                "behaviour or rate effects or interactions): $(entry.shortname)"))
+            kind === nothing || _check_change_type(entry.effect, kind, type)
+        end
+        selected = EffectEntry[_change_type_entry!(effects, entry, type)
+                               for entry in selected]
     end
     # Strict mode is atomic: a batch with an unknown name changes nothing.
     if isempty(missed) || !strict
@@ -609,6 +645,22 @@ function include_effects!(effects::SienaEffects, variable::Symbol, effect_names:
               "$(missing_names)"
     end
     effects
+end
+
+# The creation or maintenance entry of an evaluation entry: found in the table, or
+# appended to it right after the evaluation entry's block on first use.
+function _change_type_entry!(effects::SienaEffects, entry::EffectEntry, type::Symbol)
+    wrapped = type === :endow ? EndowmentEffect(entry.effect) : CreationEffect(entry.effect)
+    shortname = entry.shortname * (type === :endow ? "Endow" : "Create")
+    k = findfirst(e -> e.shortname == shortname &&
+                  target_variable(e.effect) == target_variable(entry.effect) &&
+                  effect_type(e.effect) === type, effects.effects)
+    k === nothing || return effects.effects[k]
+    new = EffectEntry(wrapped; name=entry.name * (type === :endow ? ": maintenance" :
+                                                  ": creation"),
+                      shortname=shortname)
+    add_effect!(effects, new)
+    return new
 end
 
 """

@@ -184,6 +184,7 @@ function _validate_entry(data::SienaData, entry::EffectEntry)
             "network effect $(_label(entry)) targets :$v, which is a behaviour"))
         _check_kind(entry, dep)
         base = eff isa Union{EndowmentEffect, CreationEffect} ? eff.base_effect : eff
+        base === eff || _check_change_type(base, _network_kind(dep), effect_type(eff))
         if hasfield(typeof(base), :covariate)
             name = getfield(base, :covariate)
             if base isa DyadCovariateEffect

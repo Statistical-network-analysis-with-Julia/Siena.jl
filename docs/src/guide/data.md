@@ -171,16 +171,25 @@ supported per whole period (see below).
 ### Undirected Networks
 
 Pass `directed=false` for a non-directed relation. Every wave must be symmetric
-(an asymmetric wave is an `ArgumentError`). The network evolves under RSiena's
-default model for symmetric networks, model type 2 (*unilateral initiative and
-reciprocal confirmation*): the actor with the opportunity chooses an alter with its
-objective function and the edge is created or dissolved in both directions.
-[`get_effects`](@ref) then offers RSiena's symmetric-network effects (`transTriads`,
-`degPlus`, `gwesp`, …) and refuses the directed ones (`recip`, `transTrip`, …).
+(an asymmetric wave is an `ArgumentError`), and an edge is always created or
+dissolved in both directions. [`get_effects`](@ref) then offers RSiena's
+symmetric-network effects (`transTriads`, `degPlus`, `gwesp`, …) and refuses the
+directed ones (`recip`, `transTrip`, …).
 
 ```julia
 undirected = DependentNetwork(:contact, [max.(w, w') for w in (wave1, wave2, wave3)];
                               directed=false)
+```
+
+The `decision_rule` keyword says who decides about an edge: the default `:D1`
+(forcing: one actor chooses and imposes the change), `:M1` (a new edge needs the
+partner's confirmation), or one of the pairwise rules `:D2`, `:M2`, `:C2`, in which
+a pair of actors gets the opportunity. They are RSiena's `modelType` 2–6; see
+[Decision rules for undirected networks](@ref) in the estimation guide.
+
+```julia
+mutual = DependentNetwork(:contact, [max.(w, w') for w in (wave1, wave2, wave3)];
+                          directed=false, decision_rule=:M2)
 ```
 
 ### Two-Mode Networks
