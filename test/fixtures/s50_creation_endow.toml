@@ -1,0 +1,73 @@
+name = "s50_creation_endow"
+
+[provenance]
+r_version = "4.6.2"
+rsiena_version = "1.6.6"
+seed = 20261210
+script = "test/fixtures/r/s50_creation_endow.R"
+date = "2026-12-10"
+dataset = "RSiena::s50 (friendship, alcohol, smoke1), symmetrised s50, deterministic fr2, two-mode panel and dyadic covariates"
+method = "RSiena:::getTargets for type endow/creation; siena07(simOnly) at fixed theta; twenty conditional siena07 fits (nsub=4, n3=1000)"
+
+[tolerance]
+# Targets are deterministic; simulations and fits are compared by Monte-Carlo tests.
+default = 1e-9
+
+[values]
+directed_specs = ["friendship|density||", "friendship|recip||", "friendship|transTrip||", "friendship|transMedTrip||", "friendship|transRecTrip||", "friendship|cycle3||", "friendship|transTies||", "friendship|inPop||", "friendship|inPopSqrt||", "friendship|outPop||", "friendship|inAct||", "friendship|inActSqrt||", "friendship|outAct||", "friendship|outActSqrt||", "friendship|outTrunc||", "friendship|outIso||", "friendship|gwespFF||", "friendship|gwespBB||", "friendship|gwespFB||", "friendship|gwdspFF||", "friendship|egoX|smoke1|", "friendship|egoSqX|smoke1|", "friendship|altX|smoke1|", "friendship|altSqX|smoke1|", "friendship|simX|smoke1|", "friendship|sameX|smoke1|", "friendship|diffX|smoke1|", "friendship|diffSqX|smoke1|", "friendship|absDiffX|smoke1|", "friendship|higher|smoke1|", "friendship|egoXaltX|smoke1|", "friendship|egoPlusAltX|smoke1|", "friendship|sameXRecip|smoke1|", "friendship|simRecipX|smoke1|", "friendship|simXTransTrip|smoke1|", "friendship|egoX|alcohol|", "friendship|egoSqX|alcohol|", "friendship|altX|alcohol|", "friendship|altSqX|alcohol|", "friendship|simX|alcohol|", "friendship|sameX|alcohol|", "friendship|diffX|alcohol|", "friendship|diffSqX|alcohol|", "friendship|absDiffX|alcohol|", "friendship|higher|alcohol|", "friendship|egoXaltX|alcohol|", "friendship|egoPlusAltX|alcohol|", "friendship|sameXRecip|alcohol|", "friendship|simRecipX|alcohol|", "friendship|simXTransTrip|alcohol|", "friendship|X|dc|", "friendship|crprod|fr2|", "friendship|crprodRecip|fr2|"]
+directed_endow = [-106, -58, -74, -74, -41, -17.333333333333332, -62, -382, -195.92310107777331, -271, -293, -162.42079630721656, -316, -179.11049613398131, -93, -7, -67.981087171207335, -47.485815378405505, -59.488967516537613, -426.65228620189822, -15.72000000000002, -72.746399999999994, -15.720000000000011, -72.746399999999994, -2.7518367346938812, -66, 0, -100, -60, -54, -22.746400000000005, -31.440000000000026, -33, -0.42081632653061352, -2.8644897959183693, -12.986666666666672, -138.69484444444447, -24.986666666666672, -145.97484444444447, -4.5148979591836698, -27, -12, -226, -120, -51.5, -29.33484444444445, -37.973333333333343, -19, -5.6355102040816316, -4.595306122448978, 18.326530612244909, -10, -9]
+directed_creation = [115, 63, 94, 93, 61, 31, 68, 395, 208.18906825709172, 319, 299, 171.92042376354721, 278, 167.85835947675787, 92, 8, 80.709024688276273, 75.69799717280128, 88.205877518131558, 450.80617828078692, 19.300000000000018, 77.725999999999999, 13.300000000000018, 70.286000000000001, 4.5326530612244955, 70, -6, 96, 62, 59, 26.006, 32.600000000000044, 34, 0.46571428571428797, -3.4559183673469347, 10.966666666666672, 176.03711111111113, 8.9666666666666721, 150.49044444444442, 7.9454081632653049, 32, -2, 212, 118, 59, 57.263777777777776, 19.933333333333344, 19, 6.2635714285714279, 6.3575510204081596, 3.3061224489795933, 12, 9]
+directed_unavailable = ["friendship|between||", "friendship|nbrDist2||", "friendship|denseTriads||", "friendship|outPopSqrt||", "friendship|isolateNet||"]
+undirected_specs = ["friendship|density||", "friendship|transTriads||", "friendship|transTies||", "friendship|gwesp||", "friendship|inPop||", "friendship|inPopSqrt||", "friendship|degPlus||", "friendship|outTrunc||", "friendship|outIso||", "friendship|egoX|smoke1|", "friendship|egoSqX|smoke1|", "friendship|altX|smoke1|", "friendship|altSqX|smoke1|", "friendship|simX|smoke1|", "friendship|sameX|smoke1|", "friendship|diffX|smoke1|", "friendship|diffSqX|smoke1|", "friendship|absDiffX|smoke1|", "friendship|higher|smoke1|", "friendship|egoXaltX|smoke1|", "friendship|egoPlusAltX|smoke1|", "friendship|egoX|alcohol|", "friendship|egoSqX|alcohol|", "friendship|altX|alcohol|", "friendship|altSqX|alcohol|", "friendship|simX|alcohol|", "friendship|sameX|alcohol|", "friendship|diffX|alcohol|", "friendship|diffSqX|alcohol|", "friendship|absDiffX|alcohol|", "friendship|higher|alcohol|", "friendship|egoXaltX|alcohol|", "friendship|egoPlusAltX|alcohol|", "friendship|X|dc|"]
+undirected_endow = [-65, -22.333333333333332, -94, -112.93696717333259, -560, -264.64734479574679, -1120, -95, -5, -20.600000000000016, -93.572000000000003, -20.600000000000016, -93.571999999999989, -4.1673469387755162, -84, 0, -124, -72, -65, -31.572000000000006, -41.200000000000031, -26.266666666666673, -183.37644444444447, -26.266666666666673, -183.37644444444447, -4.8295918367346893, -30, 0, -278, -150, -65, -44.376444444444445, -52.533333333333346, 0.61224489795919901]
+undirected_creation = [68, 24, 88, 113.91176000425051, 544, 267.51004727627787, 888, 95, 5, 19.320000000000022, 88.678399999999996, 19.320000000000014, 88.678399999999982, 9.0212244897959266, 88, 0, 102, 66, 68, 37.678400000000011, 38.640000000000029, -0.41333333333332689, 187.34684444444446, -0.41333333333332689, 187.34684444444446, 11.783265306122448, 40, 0, 210, 130, 68, 82.346844444444457, -0.82666666666665378, -5.1020408163265429]
+undirected_unavailable = ["friendship|between||", "friendship|nbrDist2||", "friendship|outAct||", "friendship|outActSqrt||", "friendship|isolateNet||"]
+twomode_specs = ["aff|density||", "aff|cycle4||", "aff|inPop||", "aff|inPopSqrt||", "aff|outAct||", "aff|outActSqrt||", "aff|outTrunc||", "aff|outIso||", "aff|egoX|smoke1|", "aff|egoSqX|smoke1|", "aff|egoX|alcohol|", "aff|egoSqX|alcohol|", "aff|X|dce|"]
+twomode_endow = [-209, -3348.25, -2876, -768.97315152899705, -1504, -530.14347730724899, -60, -40, 19.41999999999998, -84.579599999999985, 35.686666666666653, -267.40448888888886, -5.5]
+twomode_creation = [210, 2837, 2267, 689.35961738745607, 200, 141.42135623730951, 60, 40, -21.799999999999969, 82.243999999999986, -26.79999999999999, 262.37733333333335, 8]
+twomode_unavailable = []
+n3 = 1000
+models = ["e1", "e2", "e3", "e4", "e5", "ue1", "ue2", "te1"]
+e1_data = "net"
+e1_entries = ["friendship|Rate||1|rate|6", "friendship|Rate||2|rate|5", "friendship|density|||eval|-2.2", "friendship|recip|||eval|1.6", "friendship|recip|||endow|1", "friendship|transTrip|||eval|0.3", "friendship|transTrip|||creation|0.3"]
+e1_mean = [117.898, 110.896, 289.904, 171.43000000000001, -30.372, 222.434, 82.016999999999996]
+e1_sd = [10.910849767210738, 9.9482738277628933, 19.876968528371673, 16.545720318585737, 6.4996816738869496, 57.720198070218586, 33.000632611402359]
+e2_data = "net"
+e2_entries = ["friendship|Rate||1|rate|6", "friendship|Rate||2|rate|5", "friendship|density|||eval|-2.2", "friendship|recip|||eval|1.6", "friendship|density|||creation|0.5", "friendship|cycle3|||endow|-0.4", "friendship|transTies|||creation|0.5", "friendship|simX|smoke1||endow|0.8"]
+e2_mean = [135.458, 126.425, 240.761, 100.63800000000001, 136.822, -25.525333333333336, 21.588999999999999, -4.790796734693882]
+e2_sd = [9.661448109863219, 9.2691041256041178, 14.718849259487765, 11.859916256602052, 11.383580363923379, 2.4799994977055406, 6.4829088461204742, 2.8579536031116852]
+e3_data = "net"
+e3_entries = ["friendship|Rate||1|rate|6", "friendship|Rate||2|rate|5", "friendship|density|||eval|-2.2", "friendship|recip|||eval|1.6", "friendship|inPop|||creation|0.08", "friendship|outAct|||endow|-0.08", "friendship|inAct|||creation|0.1", "friendship|outPop|||endow|-0.15", "friendship|egoX|smoke1||creation|0.3"]
+e3_mean = [129.37200000000001, 122.90299999999999, 159.18899999999999, 54.885999999999996, 241.40600000000001, -472.822, 208.74799999999999, -423.81100000000004, 6.8568400000000125]
+e3_sd = [8.43449801450903, 8.3432128224204014, 12.11247253829667, 9.5707158876754139, 35.939683148642601, 25.87693822560799, 24.767275060327368, 23.363071547040043, 6.6662204365974391]
+e4_data = "net"
+e4_entries = ["friendship|Rate||1|rate|6", "friendship|Rate||2|rate|5", "friendship|density|||eval|-2.2", "friendship|recip|||eval|1.6", "friendship|gwespFF|||creation|0.8", "friendship|gwespBB|||endow|0.4", "friendship|transMedTrip|||endow|0.2", "friendship|transRecTrip|||creation|0.3", "friendship|X|dc||endow|0.15"]
+e4_mean = [124.083, 113.98999999999999, 219.51499999999999, 102.77600000000001, 25.196259911408042, -55.966465491072832, -76.578999999999994, 13.427, 19.943204081632658]
+e4_sd = [9.2428102079692493, 9.0255947926638811, 17.654275642134074, 14.603667042598961, 9.61538022294401, 8.3037404040170912, 10.800481906350726, 8.1737066549075816, 9.7599961941701956]
+e5_data = "net"
+e5_entries = ["friendship|Rate||1|rate|6", "friendship|Rate||2|rate|5", "friendship|density|||eval|-2.2", "friendship|recip|||eval|1.6", "friendship|altX|smoke1||endow|0.3", "friendship|sameX|smoke1||creation|0.4", "friendship|sameXRecip|smoke1||endow|0.5", "friendship|simXTransTrip|smoke1||creation|0.6", "friendship|inPopSqrt|||endow|0.3", "friendship|outActSqrt|||creation|-0.2"]
+e5_mean = [123.001, 115.126, 219.56700000000001, 100.712, -0.81060000000001509, 77.644999999999996, -40.740000000000002, 1.898532653061225, -221.16082688197827, 155.9218165222494]
+e5_sd = [9.2302869509672991, 8.7791341940533751, 14.073434995500302, 11.413646539442482, 5.4576530502420937, 9.0406143434894783, 6.2574400161372346, 1.6454685575645163, 15.303933255812613, 15.237831584414641]
+ue1_data = "und"
+ue1_entries = ["friendship|Rate||1|rate|2.4", "friendship|Rate||2|rate|2", "friendship|density|||eval|-1.9", "friendship|density|||endow|-0.6", "friendship|transTriads|||creation|0.5", "friendship|simX|smoke1||endow|0.6"]
+ue1_mean = [147.02600000000001, 140.214, 82.983999999999995, -107.818, 0.75499999999999901, -14.250123265306131]
+ue1_sd = [12.245050643638239, 13.193797038012988, 9.2342306130513663, 7.0974114470875396, 0.71300228691781831, 4.4192706467121505]
+ue2_data = "und"
+ue2_entries = ["friendship|Rate||1|rate|2.4", "friendship|Rate||2|rate|2", "friendship|density|||eval|-1.9", "friendship|gwesp|||endow|0.6", "friendship|inPop|||creation|0.05", "friendship|degPlus|||endow|0.03", "friendship|transTies|||creation|0.3", "friendship|X|dc||creation|0.1"]
+ue2_mean = [146.03800000000001, 135.25800000000001, 155.33799999999999, -121.17135946854135, 592.80899999999997, -1067.356, 39.142000000000003, 42.006938775510193]
+ue2_sd = [14.390887868844425, 14.61078064002437, 12.323945619631548, 16.325716322674484, 109.33170601861539, 124.0195392271319, 13.924285321757871, 27.426221282872508]
+te1_data = "twomode"
+te1_entries = ["aff|Rate||1|rate|6", "aff|Rate||2|rate|6", "aff|density|||eval|-1.2", "aff|inPop|||creation|0.05", "aff|outAct|||endow|-0.05", "aff|egoX|smoke1||endow|0.3", "aff|X|dce||creation|0.2", "aff|density|||creation|0.4"]
+te1_mean = [149.79599999999999, 137.38200000000001, 266.88600000000002, 1881.837, -893.08000000000004, 18.315479999999987, 26.454000000000001, 150.03199999999998]
+te1_sd = [9.3926889976516623, 9.9546557535241362, 14.72752198789409, 232.08096864458105, 78.739376994547584, 5.0420358681087638, 12.162331450273269, 11.307556625409259]
+n_fits = 20
+fit_effect_names = ["outdegree (density) eval", "reciprocity eval", "reciprocity endow", "transitive triplets eval", "smoke1 similarity eval"]
+coefficients = [-2.5790503822983664, 3.5549647365593642, -2.4042699004320425, 0.599480135558766, 0.24016594850479175]
+coefficients_seed_sd = [0.0057302300916732855, 0.027976318728922433, 0.055331326611227589, 0.0028357774445468761, 0.0053186954381622634]
+std_errors = [0.12571552686320603, 0.61024565757340243, 1.1918808146471083, 0.080236750024798548, 0.19066408530993395]
+std_errors_seed_sd = [0.0066946096381353473, 0.052982416756481611, 0.11515495110335214, 0.0038789135606559257, 0.007461181979626726]
+rates = [5.3225867061274208, 4.589859397596376]
+rates_seed_sd = [0.037884993199877218, 0.019594321006509374]
+rate_std_errors = [0.84236771089203955, 0.74466574056981238]
+rate_std_errors_seed_sd = [0.022380189293345433, 0.017950113218704943]
+tconv_max = [0.15974775808692832, 0.07716483390309363, 0.14648364167922703, 0.094867111960553974, 0.12495455351627779, 0.11070670191938613, 0.12580273344493875, 0.13101166218848878, 0.16836061300574398, 0.10882257138164553, 0.12463455043268425, 0.10452849486528522, 0.1354721902653637, 0.11291957878289172, 0.065116571908707815, 0.1202554275114872, 0.12862045333678912, 0.10950860401627234, 0.08563551106866292, 0.097152248774630676]
